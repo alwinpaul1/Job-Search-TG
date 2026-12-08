@@ -5624,7 +5624,7 @@ def run_scrape_threaded(
 
     except Exception as e:
         logger.error(f"Search failed for user {user_id}: {e}", exc_info=True)
-        safe_progress_update(progress_msg, f"❌ Search failed: {e!s}")
+        safe_progress_update(progress_msg, "❌ The search didn't work this time. Send /start to try again.")
     finally:
         unregister_user_operation(user_id, "search")
 
@@ -5979,6 +5979,7 @@ def setup_alert_threaded(query, context, keywords, location, prefs):
     chat_id = query.from_user.id
 
     conn = None
+    alert_id = None
     try:
         if not prefs:
             prefs = {
@@ -6079,19 +6080,26 @@ def setup_alert_threaded(query, context, keywords, location, prefs):
                                         disable_web_page_preview=True)
                 _prefetch_search_page(user_id, current, 1, "alert")
             else:
+                _, keyboard = make_main_menu(context)
                 query.edit_message_text(
                     f"✅ Alert for '{keywords}' in '{location}' is active.\n\n"
-                    "No job open now matches your keywords. New jobs will come as they're posted.")
-                time.sleep(3)
-                text, keyboard = make_main_menu(context)
-                query.edit_message_text(text, reply_markup=keyboard)
+                    "No job open now matches your keywords. New jobs will come as they're posted.",
+                    reply_markup=keyboard)
         except Exception as e:
             logger.error(f"Failed to update alert success message: {e}")
 
     except Exception as e:
         logger.error(f"Failed to setup alert for user {user_id}: {e}")
+        if alert_id is None:
+            failure_text = "❌ The alert couldn't be saved. Please try again."
+            failure_button = InlineKeyboardButton("➕ Add New Alert", callback_data="add_alert")
+        else:
+            failure_text = (f"✅ Alert for '{keywords}' in '{location}' is saved.\n\n"
+                            "The current jobs couldn't be read right now. "
+                            "New jobs will come as they're posted.")
+            failure_button = InlineKeyboardButton("📋 My Alerts", callback_data="my_alerts")
         try:
-            query.edit_message_text(f"❌ Failed to setup alert: {e!s}")
+            query.edit_message_text(failure_text, reply_markup=InlineKeyboardMarkup([[failure_button]]))
         except Exception:
             pass
     finally:
@@ -6459,8 +6467,11 @@ def my_alerts(update: Update, context: CallbackContext):
             )
         return MY_ALERTS
 
-    text = f"📋 *Your Alerts* ({len(alerts)} active)\n\n" \
-           "Click on any alert to manage it:"
+    active = sum(1 for alert in alerts if alert["is_active"])
+    paused = len(alerts) - active
+    counts = f"{active} active, {paused} paused" if paused else f"{active} active"
+    text = f"📋 *Your Alerts* ({counts})\n\n" \
+           "Tap an alert to manage it:"
     keyboard = []
 
     for alert in alerts:
@@ -6661,7 +6672,24 @@ def delete_alert_start(update: Update, context: CallbackContext):
     query = update.callback_query
     _, _, _, alert_id = query.data.split("_")
 
-    text = "Are you sure you want to permanently delete this alert?"
+    conn = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT keywords, location FROM alerts WHERE id = %s AND chat_id = %s",
+            (alert_id, query.from_user.id)
+        )
+        alert = cursor.fetchone()
+    finally:
+        if conn:
+            db_pool.return_connection(conn)
+    if not alert:
+        query.answer("This alert no longer exists.")
+        return my_alerts(update, context)
+
+    text = (f"Delete the alert '{alert['keywords']}' in '{alert['location']}'?\n\n"
+            "Its record of sent jobs is deleted too. Your saved jobs stay.")
     keyboard = [
         [
             InlineKeyboardButton(
@@ -6984,7 +7012,10 @@ def update_alert_baseline_threaded(
     except Exception as e:
         logger.error(f"Failed to update alert for user {user_id}: {e}")
         try:
-            query.edit_message_text(f"❌ Failed to update alert: {e!s}")
+            query.edit_message_text(
+                "❌ The alert couldn't be updated. Please try again.",
+                reply_markup=InlineKeyboardMarkup(
+                    [[InlineKeyboardButton("⬅️ Back to Alerts", callback_data="my_alerts")]]))
         except Exception:
             pass
     finally:
