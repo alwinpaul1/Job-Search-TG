@@ -3585,10 +3585,14 @@ def admin_cancel_command(update: Update, context: CallbackContext):
 
 
 # --- Search and Preferences Flow ---
+def cancel_prompt_keyboard():
+    return InlineKeyboardMarkup([[InlineKeyboardButton("✖️ Cancel", callback_data="main_menu")]])
+
+
 def start_search_flow(update: Update, context: CallbackContext):
     query = update.callback_query
     query.answer()
-    query.edit_message_text("Please enter the job title or keywords.")
+    query.edit_message_text("Please enter the job title or keywords.", reply_markup=cancel_prompt_keyboard())
     return GET_SEARCH_KEYWORD
 
 
@@ -3597,7 +3601,8 @@ def keyword_received(update: Update, context: CallbackContext):
     update.message.reply_text(
         "Great. Send one location.\n\n"
         "Example: Berlin\n\n"
-        "Send one place only. For remote jobs, send: Remote"
+        "Send one place only. For remote jobs, send: Remote",
+        reply_markup=cancel_prompt_keyboard()
     )
     return GET_SEARCH_LOCATION
 
@@ -5892,7 +5897,8 @@ def add_alert_start(update: Update, context: CallbackContext):
     query = update.callback_query
     query.answer()
     query.edit_message_text(
-        "First, what job keywords should I look for? (e.g. AI Engineer)"
+        "First, what job keywords should I look for? (e.g. AI Engineer)",
+        reply_markup=cancel_prompt_keyboard()
     )
     return ADD_ALERT_KEYWORD
 
@@ -5903,7 +5909,8 @@ def add_alert_keyword_received(update: Update, context: CallbackContext):
     update.message.reply_text(
         "Got it. Send one location.\n\n"
         "Example: Berlin\n\n"
-        "Send one place only. For remote jobs, send: Remote"
+        "Send one place only. For remote jobs, send: Remote",
+        reply_markup=cancel_prompt_keyboard()
     )
     return ADD_ALERT_LOCATION
 
@@ -8198,11 +8205,13 @@ def main():
             ],
             ADD_ALERT_KEYWORD: [
                 MessageHandler(TEXT_FILTER & ~COMMAND_FILTER,
-                               add_alert_keyword_received)
+                               add_alert_keyword_received),
+                CallbackQueryHandler(main_menu, pattern="^main_menu$"),
             ],
             ADD_ALERT_LOCATION: [
                 MessageHandler(TEXT_FILTER & ~COMMAND_FILTER,
-                               add_alert_location_received)
+                               add_alert_location_received),
+                CallbackQueryHandler(main_menu, pattern="^main_menu$"),
             ],
             SET_TIMEZONE: [
                 MessageHandler(
@@ -8210,12 +8219,14 @@ def main():
                 )
             ],
             GET_SEARCH_KEYWORD: [
-                MessageHandler(TEXT_FILTER & ~COMMAND_FILTER, keyword_received)
+                MessageHandler(TEXT_FILTER & ~COMMAND_FILTER, keyword_received),
+                CallbackQueryHandler(main_menu, pattern="^main_menu$"),
             ],
             GET_SEARCH_LOCATION: [
                 MessageHandler(
                     TEXT_FILTER & ~COMMAND_FILTER, location_received
-                )
+                ),
+                CallbackQueryHandler(main_menu, pattern="^main_menu$"),
             ],
             DATE_POSTED_MENU: [
                 CallbackQueryHandler(preferences_menu, pattern="^dp_done$"),
