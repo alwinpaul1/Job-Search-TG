@@ -1193,8 +1193,8 @@ def safe_edit_message(
     EXPERIENCE_MENU, JOB_TYPE_MENU, DATE_POSTED_MENU, WORKPLACE_MENU, Browse,
     ALERTS_MENU, MY_ALERTS, ADD_ALERT_KEYWORD, ADD_ALERT_LOCATION,
     ALERT_PREFERENCES, EDIT_ALERT_PREFERENCES, SET_TIMEZONE, GET_KEYWORD,
-    GET_LOCATION, SAVED_JOBS,
-) = range(19)
+    GET_LOCATION, SAVED_JOBS, EDIT_ALERT_TEXT,
+) = range(20)
 
 # Admin panel states (separate ConversationHandler, group=2)
 (ADMIN_MENU, ADMIN_USER_ALERTS, ADMIN_ALERT_DETAILS, ADMIN_EDIT_KEYWORDS, ADMIN_EDIT_LOCATION, ADMIN_EDIT_FILTERS) = range(100, 106)
@@ -1673,8 +1673,9 @@ def cleanup_stuck_operations():
 def make_main_menu(context: CallbackContext) -> (str, InlineKeyboardMarkup):
     text = "👋 Welcome to Job Quest!"
     keyboard = [
+        [InlineKeyboardButton("🔔 My Alerts", callback_data="my_alerts")],
+        [InlineKeyboardButton("➕ New Alert", callback_data="add_alert")],
         [InlineKeyboardButton("🚀 Start Search", callback_data="start_search")],
-        [InlineKeyboardButton("🔔 Set Alert", callback_data="set_alert")],
         [InlineKeyboardButton("💾 Saved Jobs", callback_data="saved_jobs")],
         [InlineKeyboardButton("📋 Preferences", callback_data="prefs")],
     ]
@@ -6477,11 +6478,7 @@ def my_alerts(update: Update, context: CallbackContext):
                     "➕ Add New Alert", callback_data="add_alert"
                 )
             ],
-            [
-                InlineKeyboardButton(
-                    "🔙 Back to Alerts Menu", callback_data="alerts_menu"
-                )
-            ],
+            [InlineKeyboardButton("🔙 Main Menu", callback_data="main_menu")],
         ]
         if query:
             try:
@@ -6521,8 +6518,7 @@ def my_alerts(update: Update, context: CallbackContext):
         InlineKeyboardButton("➕ Add New Alert", callback_data="add_alert")
     ])
     keyboard.append([
-        InlineKeyboardButton("🔙 Back to Alerts Menu",
-                             callback_data="alerts_menu")
+        InlineKeyboardButton("🔙 Main Menu", callback_data="main_menu")
     ])
 
     if query:
@@ -6646,6 +6642,10 @@ def view_alert_details(update: Update, context: CallbackContext):
 
     keyboard = [
         [InlineKeyboardButton(action_text, callback_data=action_cb)],
+        [
+            InlineKeyboardButton("✏️ Keywords", callback_data=f"akw_{alert_id}"),
+            InlineKeyboardButton("📍 Location", callback_data=f"aloc_{alert_id}"),
+        ],
         [
             InlineKeyboardButton(
                 "⚙️ Edit Preferences", callback_data=f"edit_alert_{alert_id}"
@@ -6806,6 +6806,80 @@ def alert_stale_callback_handler(update: Update, context: CallbackContext):
             pass
 
 
+ALERT_TEXT_FIELDS = {"akw": "keywords", "aloc": "location"}
+ALERT_TEXT_PROMPTS = {
+    "keywords": "Send the new keywords (e.g. AI Engineer).",
+    "location": "Send one location.\n\nExample: Berlin\n\n"
+                "Send one place only. For remote jobs, send: Remote",
+}
+
+
+def alerts_back_keyboard():
+    return InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back to Alerts", callback_data="my_alerts")]])
+
+
+def edit_alert_text_start(update: Update, context: CallbackContext):
+    query = update.callback_query
+    query.answer()
+    prefix, alert_id = query.data.split("_")
+    field = ALERT_TEXT_FIELDS[prefix]
+
+    conn = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT keywords, location FROM alerts WHERE id = %s AND chat_id = %s",
+            (alert_id, query.from_user.id)
+        )
+        alert = cursor.fetchone()
+    finally:
+        if conn:
+            db_pool.return_connection(conn)
+
+    if not alert:
+        query.edit_message_text("❌ Alert not found.", reply_markup=alerts_back_keyboard())
+        return MY_ALERTS
+
+    context.user_data["editing_alert_text"] = {"alert_id": int(alert_id), "field": field}
+    query.edit_message_text(
+        f"Alert: '{alert['keywords']}' in '{alert['location']}'\n\n{ALERT_TEXT_PROMPTS[field]}",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("✖️ Cancel", callback_data=f"view_alert_{alert_id}")]])
+    )
+    return EDIT_ALERT_TEXT
+
+
+def edit_alert_text_received(update: Update, context: CallbackContext):
+    user_id = update.effective_user.id
+    editing = context.user_data.get("editing_alert_text")
+    if not editing:
+        update.message.reply_text(
+            "That edit is no longer open. Open the alert and try again.",
+            reply_markup=alerts_back_keyboard())
+        return MY_ALERTS
+
+    value = update.message.text.strip()
+    if not value:
+        update.message.reply_text(ALERT_TEXT_PROMPTS[editing["field"]])
+        return EDIT_ALERT_TEXT
+
+    if is_user_busy(user_id, "alert_update"):
+        update.message.reply_text("⏳ Alert update already in progress. Please wait, then send it again.")
+        return EDIT_ALERT_TEXT
+
+    register_user_operation(user_id, "alert_update")
+    context.user_data.pop("editing_alert_text", None)
+    progress_msg = update.message.reply_text(
+        "📡 Updating your alert and re-scanning for existing jobs..."
+    )
+    run_concurrent_operation(
+        update_alert_baseline_threaded, user_id, progress_msg.edit_text,
+        editing["alert_id"], {editing["field"]: value}
+    )
+    return MY_ALERTS
+
+
 def edit_alert_start(update: Update, context: CallbackContext):
     """Start editing an existing alert's preferences."""
     query = update.callback_query
@@ -6909,8 +6983,6 @@ def edit_alert_save_final(update: Update, context: CallbackContext):
 
     user_id = query.from_user.id
     alert_id = context.user_data.get("editing_alert_id")
-    keywords = context.user_data.get("alert_keywords")
-    location = context.user_data.get("alert_location")
     prefs = get_alert_prefs(context)
 
     if is_user_busy(user_id, "alert_update"):
@@ -6927,8 +6999,8 @@ def edit_alert_save_final(update: Update, context: CallbackContext):
     )
 
     run_concurrent_operation(
-        update_alert_baseline_threaded, query, context, alert_id,
-        keywords, location, prefs
+        update_alert_baseline_threaded, user_id, query.edit_message_text,
+        alert_id, {"filters": json.dumps(prefs)}
     )
 
     context.user_data.pop("editing_alert_id", None)
@@ -6939,30 +7011,29 @@ def edit_alert_save_final(update: Update, context: CallbackContext):
     return EDIT_ALERT_PREFERENCES
 
 
-def update_alert_baseline_threaded(
-    query, context, alert_id, keywords, location, prefs
-):
+def update_alert_baseline_threaded(user_id, show, alert_id, changes):
     """Thread-safe alert update that refreshes the baseline jobs."""
-    user_id = query.from_user.id
-    chat_id = query.from_user.id
+    chat_id = user_id
     conn = None
 
     try:
-        # 1. Update the filters in the database
-        filters_json = json.dumps(prefs)
         conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute(
-            "UPDATE alerts SET filters = %s WHERE id = %s AND chat_id = %s",
-            (filters_json, alert_id, chat_id),
+            "SELECT keywords, location, filters FROM alerts WHERE id = %s AND chat_id = %s",
+            (alert_id, chat_id),
         )
-        if cursor.rowcount == 0:
-            conn.commit()
-            query.edit_message_text("❌ Alert not found.")
-            return
+        alert = cursor.fetchone()
         conn.commit()
+        if not alert:
+            show("❌ Alert not found.", reply_markup=alerts_back_keyboard())
+            return
+        alert = {**alert, **changes}
+        keywords = alert["keywords"]
+        location = alert["location"]
+        prefs = json.loads(alert["filters"])
 
-        # 2. Scrape for jobs with new filters
+        # 1. Scrape for jobs with the new keywords, location and filters
         date_posted_value = None
         if prefs.get("date_posted"):
             date_posted_value = list(prefs["date_posted"].values())[0]
@@ -6982,6 +7053,17 @@ def update_alert_baseline_threaded(
             keywords, location, filter_dict, progress_msg=None,
             user_id=user_id
         )
+
+        # 2. Save the change and its baseline in one transaction
+        columns = [c for c in ("keywords", "location", "filters") if c in changes]
+        cursor.execute(
+            f"UPDATE alerts SET {', '.join(f'{c} = %s' for c in columns)} WHERE id = %s AND chat_id = %s",
+            (*(changes[c] for c in columns), alert_id, chat_id),
+        )
+        if cursor.rowcount == 0:
+            conn.rollback()
+            show("❌ Alert not found.", reply_markup=alerts_back_keyboard())
+            return
 
         cursor.execute(
             "SELECT job_id FROM sent_jobs WHERE chat_id = %s",
@@ -7019,7 +7101,7 @@ def update_alert_baseline_threaded(
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
                     ON CONFLICT DO NOTHING
                 """, job_data)
-            conn.commit()
+        conn.commit()
 
         logger.info(
             "Populated %s new baseline jobs for updated alert ID %s",
@@ -7030,15 +7112,10 @@ def update_alert_baseline_threaded(
             message = (
                 f"✅ Alert for '{keywords}' in '{location}' has been "
                 f"updated. I've recorded {len(new_jobs_to_insert)} new "
-                "existing jobs based on your new preferences. You'll only get "
+                "existing jobs based on your changes. You'll only get "
                 "notified about truly new opportunities!"
             )
-            keyboard = [[InlineKeyboardButton(
-                "⬅️ Back to Alerts", callback_data="my_alerts"
-            )]]
-            query.edit_message_text(
-                message, reply_markup=InlineKeyboardMarkup(keyboard)
-            )
+            show(message, reply_markup=alerts_back_keyboard())
 
         except Exception as e:
             logger.error(f"Failed to update alert success message: {e}")
@@ -7046,10 +7123,10 @@ def update_alert_baseline_threaded(
     except Exception as e:
         logger.error(f"Failed to update alert for user {user_id}: {e}")
         try:
-            query.edit_message_text(
-                "❌ The alert couldn't be updated. Please try again.",
-                reply_markup=InlineKeyboardMarkup(
-                    [[InlineKeyboardButton("⬅️ Back to Alerts", callback_data="my_alerts")]]))
+            if conn:
+                conn.rollback()
+            show("❌ The alert couldn't be updated. Nothing was changed. Please try again.",
+                 reply_markup=alerts_back_keyboard())
         except Exception:
             pass
     finally:
@@ -8182,7 +8259,10 @@ def main():
         # handler re-renders a menu whose Add-New-Alert button is still dead).
         entry_points=[CommandHandler("start", start),
                       CallbackQueryHandler(add_alert_start, pattern="^add_alert$"),
-                      CallbackQueryHandler(alerts_menu, pattern="^alerts_menu$")],
+                      CallbackQueryHandler(alerts_menu, pattern="^alerts_menu$"),
+                      CallbackQueryHandler(my_alerts, pattern="^my_alerts$"),
+                      CallbackQueryHandler(main_menu, pattern="^main_menu$"),
+                      CallbackQueryHandler(edit_alert_text_start, pattern=r"^(akw|aloc)_\d+$")],
         name="main_conversation",
         persistent=True,
         states={
@@ -8240,6 +8320,12 @@ def main():
                 MessageHandler(TEXT_FILTER & ~COMMAND_FILTER,
                                add_alert_location_received),
                 CallbackQueryHandler(main_menu, pattern="^main_menu$"),
+            ],
+            EDIT_ALERT_TEXT: [
+                MessageHandler(TEXT_FILTER & ~COMMAND_FILTER,
+                               edit_alert_text_received),
+                CallbackQueryHandler(view_alert_details,
+                                     pattern="^view_alert_"),
             ],
             SET_TIMEZONE: [
                 MessageHandler(

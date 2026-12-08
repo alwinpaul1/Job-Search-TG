@@ -111,8 +111,14 @@ The 14-day window on paths 3–4 is the compromise between blocking cross-board 
 
 `sent_jobs` PK is `(alert_id, job_link)`; all inserts use `ON CONFLICT DO NOTHING`. Three code paths insert into `sent_jobs` (all must stay in sync, identical column lists):
 - **Baseline population** (`setup_alert_threaded`): when a new alert is created. The jobs found right now, minus blocked companies and jobs the chat already got from another alert (`_current_alert_jobs`, duplicate check `_already_sent`), are shown as ONE paged message like 🚀 Start Search (Alwin, 2026-10-27; Aravind: a new alert that stays silent until a new posting looks broken), judged a page at a time by `search_pages` (kind `alert`). All baseline jobs are then recorded as seen. The list's buttons (`apage_`, `aclose`, `aignore`, and 💾 `pa_`) are stateless group-1 handlers, so they work in any conversation state; `alert_meta.message_id` ties the list in `user_data` to its message, so an older alert's list says it expired
-- **Alert-update** (~line 7290): when alert filters are edited (uses an in-memory `sent_job_ids` set, job_id-only membership; ON CONFLICT covers the rest)
+- **Alert-update** (`update_alert_baseline_threaded(user_id, show, alert_id, changes)`): when a user edits an alert's filters (⚙️ Edit Preferences) or its keywords or location (✏️ Keywords / 📍 Location on the alert details screen, callbacks `akw_<id>` / `aloc_<id>`, state `EDIT_ALERT_TEXT`; Alwin 2026-12-08). It checks the alert belongs to the chat, scrapes with the new values, then writes the change and the baseline rows in ONE transaction, so the checker never sees new keywords without their baseline and a failed scrape changes nothing (uses an in-memory `sent_job_ids` set, job_id-only membership; ON CONFLICT covers the rest). The admin panel's keyword and location edits still only update the row, with no rescrape
 - **Main alert loop** (~line 7790): per-job insert+commit immediately after each successful Telegram send (at-least-once delivery — a crash between send and commit re-sends at most one job)
+
+## Main menu and stale buttons
+
+`/start` shows 🔔 My Alerts, ➕ New Alert, 🚀 Start Search, 💾 Saved Jobs, 📋 Preferences (Alwin 2026-12-08; callbacks `my_alerts`, `add_alert`, `start_search`, `saved_jobs`, `prefs`). The old 🔔 Set Alert button (`set_alert`) and the Alerts Menu screen (`alerts_menu`) are no longer shown but stay wired, so old messages work. My Alerts goes back to the main menu.
+
+The main conversation's entry points are checked before the state's handlers (`allow_reentry=True`), so a button registered there works from any state, also on a message from before a restart, and the state it returns is applied. `add_alert`, `alerts_menu`, `my_alerts`, `main_menu` and the keyword / location edit (`akw_<id>`, `aloc_<id>`) are entry points for that reason. New conversation states are appended to the END of the state tuple: the numbers are stored in `conversation_states.pickle`.
 
 ## Admin Panel
 
