@@ -5278,6 +5278,19 @@ def _career_site_jobs(keyword, location, hours_old, job_types):
     return found
 
 
+GERMAN_AI_TITLE_TERMS = re.compile(
+    r"\bki\b"
+    r"|künstliche\w*[\s-]+intelligenz"
+    r"|maschinelle\w*[\s-]+(?:lernen|sehen)"
+    r"|(?:machine|deep)-learning"
+    r"|neuronale\w*[\s-]+netz"
+    r"|datenwissenschaft"
+    r"|sprachmodell"
+    r"|bildverarbeitung"
+    r"|robotik"
+)
+
+
 def scrape_linkedin_with_adaptive_jobbert(
     keyword, location, filters_dict,
     max_pages=None, progress_msg=None, user_id=None, any_time_tpr=None
@@ -5398,6 +5411,8 @@ def scrape_linkedin_with_adaptive_jobbert(
             for ai_term in ai_keywords:
                 if ai_term in job_title_text:
                     ai_match_score += 1
+            if GERMAN_AI_TITLE_TERMS.search(job_title_text):
+                ai_match_score += 1
 
             if ai_match_score > 0:
                 pre_filtered_jobs.append(job)

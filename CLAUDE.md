@@ -81,7 +81,7 @@ Key sections of `bot.py` in order:
 | 2337–3480 | **Admin panel** — user list, alert details, pause/resume/delete, delete user, edit keywords/location/filters, Pause/Resume-All |
 | 4493–4690 | Model lifecycle (`get_jobbert_model`, unload/reload under memory pressure) |
 | 4690–5400 | `AdaptiveJobBERTMatcher`: title-similarity pre-filter before the models read the description (TechWolf/JobBERT-v3). A job passes when its title similarity reaches the adaptive threshold; there is no second score |
-| 5401–5990 | Scrapers: `scrape_linkedin` (guest API), `_jobquest_scrape_multi_board` (LinkedIn + Indeed concurrent), `scrape_linkedin_with_adaptive_jobbert` |
+| 5401–5990 | Scrapers: `scrape_linkedin` (guest API), `_jobquest_scrape_multi_board` (LinkedIn + Indeed concurrent), `scrape_linkedin_with_adaptive_jobbert`. The last one has an AI title gate before JobBERT: when the keywords contain an AI term as a whole word (ai, ml, machine learning, ...), only jobs whose title contains an AI term go on. The English title terms are substring tests; the German ones (`GERMAN_AI_TITLE_TERMS`: KI as a whole word, künstliche Intelligenz, maschinelles Lernen, Machine-Learning / Deep-Learning with a hyphen, neuronale Netze, Datenwissenschaft, Sprachmodell, Bildverarbeitung, Robotik) were added 2026-12-08, because "KI-Entwickler" was dropped before any model read it. German terms in the alert's keywords do not switch the gate on |
 | 6339–6470 | New-alert baseline population (`setup_alert_threaded`) |
 | 7201–7330 | Alert-update flow (edit alert → rescrape → dedup → baseline) |
 | 7497–7940 | **Alert checker** (`check_all_alerts` / `check_single_alert`) — the 30-min loop that sends new jobs (send → insert+commit per job) |
