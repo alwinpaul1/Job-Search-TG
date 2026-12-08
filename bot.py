@@ -6895,7 +6895,7 @@ def setup_alert_threaded(query, context, keywords, location, prefs):
         )
 
         # Show the jobs open right now as one paged list (like 🚀 Start
-        # Search), judged by Jev or Clef on the full posting a page at a time,
+        # Search), judged by Jev (Gemini, then Clef, if it is down) on the full posting a page at a time,
         # so the user sees the alert work (Aravind, 2026-10-27: an alert that
         # stays silent until a new posting appears looks broken).
         try:
@@ -8380,7 +8380,7 @@ def check_single_alert(alert, bot: Bot):
             pass
 
         # Per-user filters: blocked companies, then Jev reads each job's full
-        # description (Clef if Jev is down): off-topic for the keywords, and
+        # description (Gemini, then Clef, if Jev is down): off-topic for the keywords, and
         # German required for "I don't speak German" alerts. A job whose
         # description or verdict isn't available yet is deferred to the next
         # cycle, never sent unchecked.
@@ -8402,8 +8402,9 @@ def check_single_alert(alert, bot: Bot):
             f"{fstats['wrong_level']} wrong level, "
             f"{fstats['closed']} closed, "
             f"deferred: {fstats['no_description']} no description, "
-            f"{fstats['models_down']} Jev and Clef unavailable; "
-            f"{fstats['by_clef']} judged by Clef (Jev down), "
+            f"{fstats['models_down']} no model available; "
+            f"{fstats['by_gemini']} judged by Gemini (Jev down), "
+            f"{fstats['by_clef']} by Clef (Jev and Gemini down), "
             f"{len(jobs_to_send)} to send"
         )
 

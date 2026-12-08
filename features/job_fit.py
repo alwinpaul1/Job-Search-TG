@@ -63,8 +63,8 @@ def top_answer(answer):
 
 
 def encode(answer, model):
-    """Stored form: 'related 0.4300' for Jev, 'unrelated 0.6100 clef' for Clef."""
-    return f"{top_answer(answer)} {unrelated_probability(answer):.4f}" + (" clef" if model == "clef" else "")
+    """Stored form: 'related 0.4300' for Jev, 'unrelated 0.6100 clef' for Clef, '... gemini' for Gemini."""
+    return f"{top_answer(answer)} {unrelated_probability(answer):.4f}" + ("" if model == "jev" else f" {model}")
 
 
 def off_topic(stored):

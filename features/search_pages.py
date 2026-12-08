@@ -8,10 +8,10 @@ judged in the background while the user reads this one. A rejected job (not
 about the search keywords, or on-site for a "remote" search) is removed from
 the list, so pages fill with jobs that passed.
 
-The check is the alerts' check (send_filters.Check): full description, Jev
-then Clef, answers stored in job_checks and shared with alerts that use the
+The check is the alerts' check (send_filters.Check): full description, Jev,
+then Gemini, then Clef, answers stored in job_checks and shared with alerts that use the
 same keywords. One difference: a job that can't be judged right now (no
-description, Jev and Clef both down) is shown anyway. The user is waiting and
+description, every model down) is shown anyway. The user is waiting and
 there is no next round to retry it in.
 
 Indeed descriptions can't be fetched again and are too big for user_data
@@ -96,4 +96,4 @@ def check(user_id, jobs, count, *, get_conn, return_conn, kind="search"):
             return_conn(conn)
         logger.info(f"Job list ({kind}) {user_id} '{s.keywords}': {s.checked} jobs checked, "
                     f"{s.dropped} rejected so far, {unchecked} shown unjudged this time, "
-                    f"{run.by_clef} by Clef")
+                    f"{run.by_gemini} by Gemini, {run.by_clef} by Clef")

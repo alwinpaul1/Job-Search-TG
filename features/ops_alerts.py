@@ -3,20 +3,24 @@
 One line per problem (owner, 2026-10-23: "simple, one line what's the issue"):
 
     🚨 JobQuest · 16:03
-    ⚠️ LinkedIn is blocking the bot: 16 of 30 alerts got no LinkedIn jobs
+    ⚠️ LinkedIn search failed for 16 of 30 alerts, 2 rounds in a row
 
     ✅ JobQuest · 16:33
-    ✅ LinkedIn works again (was down 30 min)
+    ✅ LinkedIn search works again (was down 30 min)
 
 Each problem has a kind. The first report of a kind goes out at once; while it
 lasts it is repeated at most every REPEAT_S; when it clears, one ✅ line
 follows. A problem that lasts all day sends about four messages.
 
-Reported: alert checks failing, LinkedIn or Indeed failing for most alerts in a
-round, LinkedIn or Indeed returning no jobs at all in a round (a silent break,
-e.g. a page-layout change), many unreadable LinkedIn job pages, Jev down (Clef
-judging), Jev and Clef both down, the database not reachable, the bot
-restarting itself, and a start after an unclean stop (crash, out-of-memory kill).
+Reported: alert checks failing, LinkedIn or Indeed search failing for most
+alerts, LinkedIn or Indeed returning no jobs at all (a silent break, e.g. a
+page-layout change), most LinkedIn job pages not loading, the judging models
+down (features/send_filters.py), the database not reachable, the bot restarting
+itself, and a start after an unclean stop (crash, out-of-memory kill).
+
+The LinkedIn and Indeed problems are reported only when they last
+LASTING_ROUNDS rounds in a row. Job pages are counted by
+features/job_postings.py, so only LinkedIn pages count.
 
 What the bot can't report itself (the server, the bot process or its network
 down; rounds that stop finishing) needs an outside check: beat() pings the
@@ -24,8 +28,8 @@ Cloudflare Worker in watchdog/ every 5 min, which messages the owner when the
 pings stop for 30 min or no round has finished for 2 h (on Alwin's personal
 Cloudflare account, see CLAUDE.md). Without WATCHDOG_URL the ping is skipped.
 
-Not reported, because the bot handles them: single LinkedIn 429s, memory
-clean-ups, planned restarts.
+Not reported, because the bot handles them: LinkedIn 429s and its short
+job-page pauses, one bad round, memory clean-ups, planned restarts.
 
 Messages go straight to the Bot API over HTTPS, so they work from any thread
 and during a restart. Nothing here raises: a failed report is only logged.
@@ -39,9 +43,13 @@ from datetime import datetime
 
 import requests
 
+from features import job_postings
+
 logger = logging.getLogger(__name__)
 
 REPEAT_S = 6 * 3600
+LASTING_ROUNDS = 2
+UNREAD_PAGES_MIN = 20
 _API = "https://api.telegram.org/bot{token}/sendMessage"
 _CLEAN_EXIT_FILE = ".clean_exit"
 
@@ -50,6 +58,7 @@ _lock = threading.Lock()
 _open = {}          # kind -> {"since": epoch, "last_sent": epoch}
 _cycle = None       # notes collected during one alert-check round
 _last_round_end = [time.time()]   # start counts as a finished round for the watchdog
+_bad_rounds = {}
 
 
 def setup(owner_id):
@@ -146,8 +155,8 @@ def restarting_itself(reason):
 
 def cycle_start(n_alerts):
     global _cycle
-    _cycle = {"alerts": n_alerts, "failed": [], "linkedin_down": 0, "indeed_down": 0, "unreadable": 0,
-              "scrapes": 0, "linkedin_jobs": 0, "indeed_jobs": 0}
+    _cycle = {"alerts": n_alerts, "failed": [], "linkedin_down": 0, "indeed_down": 0,
+              "scrapes": 0, "linkedin_jobs": 0, "indeed_jobs": 0, "pages": job_postings.tally()}
 
 
 def note_failed(alert_id, error):
@@ -168,9 +177,9 @@ def note_scrape(linkedin_jobs, indeed_jobs):
         _cycle["indeed_jobs"] += indeed_jobs
 
 
-def note_unreadable(n):
-    if _cycle is not None and n:
-        _cycle["unreadable"] += n
+def _lasting(kind, bad):
+    _bad_rounds[kind] = _bad_rounds.get(kind, 0) + 1 if bad else 0
+    return _bad_rounds[kind] >= LASTING_ROUNDS
 
 
 def _short(error):
@@ -203,21 +212,31 @@ def cycle_end(interrupted=False):
 
     for board, name in (("linkedin", "LinkedIn"), ("indeed", "Indeed")):
         down = c[f"{board}_down"]
-        if n and down >= max(3, n // 2):
-            found.append((board, f"{name} is blocking the bot: {down} of {n} alerts got no {name} jobs"))
-        else:
-            cleared.append((board, f"{name} works again"))
-            # No errors, yet nothing at all from the board: its pages probably changed.
-            if c["scrapes"] >= 5 and c[f"{board}_jobs"] == 0:
-                found.append((f"{board}_empty", f"{name} returned no jobs for any of {c['scrapes']} alerts: "
-                                                f"its search page may have changed"))
-            elif c[f"{board}_jobs"]:
-                cleared.append((f"{board}_empty", f"{name} returns jobs again"))
+        failing = bool(n) and down >= max(3, n // 2)
+        if _lasting(board, failing):
+            found.append((board, f"{name} search failed for {down} of {n} alerts, "
+                                 f"{_bad_rounds[board]} rounds in a row"))
+        elif not failing:
+            cleared.append((board, f"{name} search works again"))
+        # No errors, yet nothing at all from the board: its pages probably changed.
+        empty = not failing and c["scrapes"] >= 5 and c[f"{board}_jobs"] == 0
+        if _lasting(f"{board}_empty", empty):
+            found.append((f"{board}_empty", f"{name} search found no jobs for any alert, "
+                                            f"{_bad_rounds[f'{board}_empty']} rounds in a row. "
+                                            f"Its page may have changed"))
+        elif c[f"{board}_jobs"]:
+            cleared.append((f"{board}_empty", f"{name} search finds jobs again"))
 
-    if c["unreadable"] >= 20:
-        found.append(("postings", f"LinkedIn job pages won't load: {c['unreadable']} jobs waiting"))
-    elif c["unreadable"] == 0:
-        cleared.append(("postings", "LinkedIn job pages load again"))
+    pages = job_postings.tally()
+    asked = pages["asked"] - c["pages"]["asked"]
+    unread = pages["unread"] - c["pages"]["unread"]
+    if asked:
+        blocked = unread >= UNREAD_PAGES_MIN and unread > asked - unread
+        if _lasting("postings", blocked):
+            found.append(("postings", f"LinkedIn job pages did not load, {_bad_rounds['postings']} rounds in a row. "
+                                      f"{unread} jobs wait"))
+        elif not blocked:
+            cleared.append(("postings", "LinkedIn job pages load again"))
 
     if found:
         problem(*found)

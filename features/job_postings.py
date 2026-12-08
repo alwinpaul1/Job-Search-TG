@@ -80,6 +80,8 @@ _CACHE_MAX = 3000
 _cache = OrderedDict()
 _cache_lock = threading.Lock()
 
+_tally = {"asked": 0, "unread": 0}
+
 
 class Posting:
     __slots__ = ("status", "description")
@@ -115,6 +117,10 @@ def _store(job_id, posting):
         _cache.move_to_end(job_id)
         while len(_cache) > _CACHE_MAX:
             _cache.popitem(last=False)
+
+
+def tally():
+    return dict(_tally)
 
 
 def paused():
@@ -193,31 +199,40 @@ def fetch(link, use_cache=True):
             return hit
 
     with _request_lock:
-        if paused():
-            return Posting(UNKNOWN)
-        for attempt in range(len(_RETRY_WAITS_S) + 1):
-            try:
-                resp = _get(_URL.format(job_id))
-            except Exception as e:   # network errors (requests and curl_cffi raise different types)
-                logger.warning(f"Posting fetch failed for {job_id}: {e}")
-                return Posting(UNKNOWN)
-            reason = _refusal(resp)
-            if reason is None:
-                break
-            wait = _retry_after(resp) or (_RETRY_WAITS_S[attempt] if attempt < len(_RETRY_WAITS_S) else None)
-            if wait is None or wait > _MAX_RETRY_WAIT_S:
-                _refused(f"{reason}, {attempt + 1} times in a row", _retry_after(resp))
-                return Posting(UNKNOWN)
-            time.sleep(wait)
-
-        if resp.status_code in (404, 410):
-            posting = Posting(CLOSED)
-        elif resp.status_code != 200:
-            logger.info(f"Posting fetch for {job_id} answered {resp.status_code}")
-            return Posting(UNKNOWN)
-        else:
-            posting = parse(resp.text)
-        _accepted()
+        posting = _load(job_id)
+        _tally["asked"] += 1
+        if posting.status == UNKNOWN:
+            _tally["unread"] += 1
+            return posting
 
     _store(job_id, posting)
+    return posting
+
+
+def _load(job_id):
+    if paused():
+        return Posting(UNKNOWN)
+    for attempt in range(len(_RETRY_WAITS_S) + 1):
+        try:
+            resp = _get(_URL.format(job_id))
+        except Exception as e:   # network errors (requests and curl_cffi raise different types)
+            logger.warning(f"Posting fetch failed for {job_id}: {e}")
+            return Posting(UNKNOWN)
+        reason = _refusal(resp)
+        if reason is None:
+            break
+        wait = _retry_after(resp) or (_RETRY_WAITS_S[attempt] if attempt < len(_RETRY_WAITS_S) else None)
+        if wait is None or wait > _MAX_RETRY_WAIT_S:
+            _refused(f"{reason}, {attempt + 1} times in a row", _retry_after(resp))
+            return Posting(UNKNOWN)
+        time.sleep(wait)
+
+    if resp.status_code in (404, 410):
+        posting = Posting(CLOSED)
+    elif resp.status_code != 200:
+        logger.info(f"Posting fetch for {job_id} answered {resp.status_code}")
+        return Posting(UNKNOWN)
+    else:
+        posting = parse(resp.text)
+    _accepted()
     return posting

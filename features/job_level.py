@@ -7,7 +7,7 @@ for them: alert 28 "Junior AI Engineer" (Entry / Associate / Internship) got
 a "Senior Data Scientist/ML Ops Engineer" from a Personio feed (2026-11-02).
 
 For those jobs only, and only when the alert has an experience filter, Jev (or
-Clef) reads the full posting and gives a probability for each LinkedIn level.
+Gemini, then Clef) reads the full posting and gives a probability for each LinkedIn level.
 The job is dropped when the most likely level is not one the alert selected.
 The answer is stored per job (it doesn't depend on the alert).
 """
@@ -94,7 +94,7 @@ def wrong_level(stored, allowed):
 
 if __name__ == "__main__":
     from dotenv import load_dotenv
-    from features import clef, jev
+    from features import clef, gemini_decision, jev
 
     load_dotenv()
     senior = ("Senior Backend Engineer (m/w/d)\nDeine Aufgaben: Du verantwortest die Architektur unserer Plattform und "
@@ -112,7 +112,7 @@ if __name__ == "__main__":
                                        "director": 0, "executive": 0}})
     assert stored.startswith("internship=0.0000,entry=0.1000") and most_likely(stored) == MID_SENIOR
     assert wrong_level(stored, {ENTRY, ASSOCIATE}) and not wrong_level(stored, {ASSOCIATE, MID_SENIOR})
-    for model in (jev, clef):
+    for model in (jev, gemini_decision, clef):
         reply = model.ask({"search_keywords": "Backend Engineer", "job_title": "x", "job_description": senior},
                           {"q0": QUESTION})
         assert reply is not None, f"{model.__name__} unavailable: {model.last_error}"

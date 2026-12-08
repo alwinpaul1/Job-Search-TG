@@ -15,8 +15,10 @@ for (job_level): jobs for a level the alert didn't select are dropped.
 
 A job is judged only on its full description and sent only after a model
 has judged it (owner's rule, 2026-10-23). Jev answers; when Jev can't be
-reached the identical request goes to Cloudflare's Clef (features/clef.py).
-When the description can't be read, or neither model answers, the job is
+reached the identical request goes to Google's Gemini Decision
+(features/gemini_decision.py), then to Cloudflare's Clef (features/clef.py).
+The owner is told only when Jev and Gemini are both down (2026-12-08).
+When the description can't be read, or no model answers, the job is
 deferred: not sent and not recorded, so the next cycle sees it again. It is
 never judged on its title alone and never sent unchecked.
 
@@ -31,7 +33,7 @@ about once, across restarts too.
 import logging
 import time
 
-from features import clef, companies, german_requirement, jev, job_fit, job_level, job_postings, job_tasks, ops_alerts, workplace
+from features import clef, companies, gemini_decision, german_requirement, jev, job_fit, job_level, job_postings, job_tasks, ops_alerts, workplace
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +53,7 @@ MAX_FETCHES = 25
 # Answers older than this are deleted; the checker stops seeing a job long before.
 _KEEP_DAYS = 14
 _PRUNE_EVERY_S = 6 * 3600
-_MODELS_BACK = ("models", "Jobs are being judged again")
+_MODELS_BACK = ("models", "A model is judging jobs again")
 # Stored for a closed LinkedIn posting, so it isn't fetched again.
 _CLOSED_KEY = "closed"
 _last_prune = [0.0]
@@ -86,27 +88,23 @@ def _prune(cursor):
 
 
 def _description(job, fetch_budget):
-    """Return (full description or None if not readable now, closed, unreadable).
-
-    unreadable: the page was asked for and gave no text (blocked, error page),
-    as opposed to waiting for this cycle's fetch budget."""
+    """Return (full description or None if not readable now, closed)."""
     if not job_postings.linkedin_job_id(job["Link"]):
         # Indeed: the scrape's text, or nothing (it can't be fetched afterwards).
-        text = job.get("Description") or None
-        return text, False, text is None
+        return job.get("Description") or None, False
     # LinkedIn: always the posting page, the full text plus open/closed, even
     # when the JobQuest fallback scrape brought some description along.
     posting = job_postings.peek(job["Link"])
     if posting is None:
         if fetch_budget[0] <= 0:
-            return None, False, False
+            return None, False
         fetch_budget[0] -= 1
         posting = job_postings.fetch(job["Link"])
     if posting.status == job_postings.CLOSED:
-        return None, True, False
+        return None, True
     if posting.status != job_postings.OPEN or not posting.description:
-        return None, False, True   # blocked, rate-limited or empty page: try next cycle
-    return posting.description, False, False
+        return None, False   # blocked, rate-limited or empty page: try next cycle
+    return posting.description, False
 
 
 def _read(reply, missing, model):
@@ -122,7 +120,7 @@ def _read(reply, missing, model):
                     raise ValueError(f"unknown German answer {verdict!r}")
                 fresh[key] = verdict
             elif key == workplace.CHECK_KEY:
-                fresh[key] = workplace.encode(answer)
+                fresh[key] = workplace.encode(answer, model)
             elif key == job_level.CHECK_KEY:
                 fresh[key] = job_level.encode(answer)
             else:
@@ -136,11 +134,15 @@ def _read(reply, missing, model):
         return None
 
 
+MODELS = (("jev", jev), ("gemini", gemini_decision), ("clef", clef))
+_JEV_BACK = ("jev", "Jev or Gemini is judging jobs again")
+
+
 def _judge(state, missing):
-    """Ask Jev, else Clef. Returns (stored values, "jev" | "clef"), or (None, None)."""
+    """Ask Jev, else Gemini, else Clef. Returns (stored values, model name), or (None, None)."""
     # Question names are only for code; the models never see them.
     ask = {f"q{i}": q for i, q in enumerate(missing.values())}
-    for name, model in (("jev", jev), ("clef", clef)):
+    for name, model in MODELS:
         reply = model.ask(state, ask)
         fresh = _read(reply, missing, name) if reply is not None else None
         if fresh is not None:
@@ -173,8 +175,8 @@ class Check:
         self.workplaces = workplaces
         self.levels = levels
         self.budget = [max_fetches]
-        self.models_down = False   # once Jev and Clef both failed, the rest of this run waits too
-        self.unreadable = 0
+        self.models_down = False   # once every model failed, the rest of this run waits too
+        self.by_gemini = 0
         self.by_clef = 0
 
     def job(self, cursor, job):
@@ -193,27 +195,29 @@ class Check:
         if missing and self.models_down:
             return "models_down"
         if missing:
-            description, closed, unreadable = _description(job, self.budget)
+            description, closed = _description(job, self.budget)
             if closed:
                 _store(cursor, link, {_CLOSED_KEY: "1"})
                 return "closed"
             if description is None:
-                self.unreadable += unreadable
                 return "no_description"
             state = {"search_keywords": self.keywords, "job_title": job.get("Title", ""),
                      "job_description": description}
             fresh, model = _judge(state, missing)
             if fresh is None:
                 self.models_down = True
-                ops_alerts.problem(("models", f"Jev and Clef are both down (Jev: {jev.last_error}, "
-                                              f"Clef: {clef.last_error}): new jobs are on hold"))
+                ops_alerts.problem(("models", f"Jev, Gemini and Clef are down, new jobs are on hold. "
+                                              f"Jev: {jev.last_error}. Gemini: {gemini_decision.last_error}. "
+                                              f"Clef: {clef.last_error}"))
                 return "models_down"
             if model == "clef":
                 self.by_clef += 1
-                ops_alerts.problem(("jev", f"Jev is down ({jev.last_error}): Clef is judging jobs instead"))
+                ops_alerts.problem(("jev", f"Jev and Gemini are down, Clef is judging jobs. "
+                                           f"Jev: {jev.last_error}. Gemini: {gemini_decision.last_error}"))
                 ops_alerts.resolved(_MODELS_BACK)
             else:
-                ops_alerts.resolved(("jev", "Jev works again"), _MODELS_BACK)
+                self.by_gemini += model == "gemini"
+                ops_alerts.resolved(_JEV_BACK, _MODELS_BACK)
             _store(cursor, link, fresh)
             answers.update(fresh)
 
@@ -242,25 +246,27 @@ class Check:
         if stored is None:
             if self.models_down:
                 return "models_down"
-            description, closed, unreadable = _description(job, self.budget)
+            description, closed = _description(job, self.budget)
             if closed:
                 _store(cursor, link, {_CLOSED_KEY: "1"})
                 return "closed"
             if description is None:
-                self.unreadable += unreadable
                 return "no_description"
             if not job_tasks.lines_of(description):
                 stored = job_tasks.NONE
             else:
-                try:
-                    found = job_tasks.judge(jev.ask, self.keywords, job.get("Title", ""), job.get("Company", ""),
-                                            description)
-                except (KeyError, TypeError, ValueError) as e:
-                    logger.warning(f"Unusable duty answer: {e}")
-                    found = None
+                for name, model in MODELS[:2]:
+                    try:
+                        found = job_tasks.judge(model.ask, self.keywords, job.get("Title", ""),
+                                                job.get("Company", ""), description)
+                    except (KeyError, TypeError, ValueError) as e:
+                        logger.warning(f"Unusable duty answer from {name}: {e}")
+                        found = None
+                    if found is not None:
+                        break
                 if found is None:
                     return "models_down"
-                stored = job_tasks.encode(found[1], "jev")
+                stored = job_tasks.encode(found[1], name)
             _store(cursor, link, {key: stored})
         if job_tasks.mention_only(stored):
             logger.info(f"Mention-only for '{self.keywords}' ({stored}): {job.get('Title', '')[:80]}")
@@ -273,7 +279,7 @@ def apply(jobs, *, cursor, keywords, blocked, no_german, workplaces=None, levels
     the allowed workplaces for a remote alert (workplace.allowed_for), else None;
     `levels` the experience levels the alert selected (job_level.allowed_for), else None."""
     stats = {"blocked": 0, "off_topic": 0, "needs_german": 0, "wrong_place": 0, "wrong_level": 0, "closed": 0,
-             "no_description": 0, "models_down": 0, "by_clef": 0}
+             "no_description": 0, "models_down": 0, "by_gemini": 0, "by_clef": 0}
     kept, stats["blocked"] = companies.drop_blocked(jobs, blocked)
     _prune(cursor)
 
@@ -285,6 +291,6 @@ def apply(jobs, *, cursor, keywords, blocked, no_german, workplaces=None, levels
             to_send.append(job)
         else:
             stats[verdict] += 1
+    stats["by_gemini"] = check.by_gemini
     stats["by_clef"] = check.by_clef
-    ops_alerts.note_unreadable(check.unreadable)
     return to_send, stats

@@ -2,7 +2,8 @@
 
     companies           per-chat company blocklist (pure logic + SQL)
     jev                 TypeSafe's Jev model over HTTP (several questions per request)
-    clef                Cloudflare's Clef model, same request shape: the fallback when Jev is down
+    gemini_decision     Google's Gemini Decision model, same request shape: the first fallback when Jev is down
+    clef                Cloudflare's Clef model, same request shape: the last fallback, when Jev and Gemini are down
     german_requirement  the Jev question: does the posting require German?
     job_fit             the Jev question: is the job about the alert's keywords?
     job_postings        LinkedIn guest posting fetch: open/closed status + description

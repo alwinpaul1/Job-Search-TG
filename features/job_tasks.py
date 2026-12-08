@@ -6,6 +6,7 @@ MAX_CHARS = 300
 CHECK_PREFIX = "duty4:"
 DUTY_AT = 0.5
 SUBJECT_AT = 0.4
+SUBJECT_AT_BY_MODEL = {"gemini": 0.5}
 BULLETS = " \t•·-–—*▪●◦→✓✔►▶"
 NONE = "none"
 POSITION_WORDS = re.compile(
@@ -81,12 +82,13 @@ def judge(ask, keywords, title, company, description):
     return lines, pairs
 
 
-def on_subject(pairs):
-    return sum(1 for duty, on in pairs if duty >= DUTY_AT and on >= SUBJECT_AT)
+def on_subject(pairs, model="jev"):
+    subject_at = SUBJECT_AT_BY_MODEL.get(model, SUBJECT_AT)
+    return sum(1 for duty, on in pairs if duty >= DUTY_AT and on >= subject_at)
 
 
 def encode(pairs, model):
-    return f"{on_subject(pairs)}/{len(pairs)}" + (" clef" if model == "clef" else "")
+    return f"{on_subject(pairs, model)}/{len(pairs)}" + ("" if model == "jev" else f" {model}")
 
 
 def mention_only(stored):
@@ -104,6 +106,7 @@ if __name__ == "__main__":
     assert all(len(l) <= MAX_CHARS for l in lines_of(long_line))
     assert encode([(0.9, 0.8), (0.9, 0.1), (0.2, 0.9)], "jev") == "1/3"
     assert encode([(0.1, 0.1)], "clef") == "0/1 clef"
+    assert encode([(0.9, 0.45), (0.9, 0.6)], "gemini") == "1/2 gemini" and encode([(0.9, 0.45)], "jev") == "1/1"
     assert mention_only("0/7 e0.10") and mention_only("0/3 e0.20 clef") and not mention_only("1/9 e0.10")
     assert mention_only("0/9 e0.80") and not mention_only("2/9 e0.10") and not mention_only(NONE)
     assert subject_of("Werkstudent (m/w/d) KI-Engineering") == "KI-Engineering"

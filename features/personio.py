@@ -249,7 +249,7 @@ def jobs(keyword, location, hours_old=None, job_types=(), relevant=literal_title
     positions = [p for feed in list(_feeds.values()) for p in feed]
     keep = relevant(keyword, [p["title"] for p in positions])
     for position in positions:
-        if position["title"] not in keep:
+        if position["title"] not in keep or not position["description"]:
             continue
         if wanted and not wanted & _places(position):
             continue
