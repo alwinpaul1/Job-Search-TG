@@ -168,6 +168,25 @@ diagnostic_file_handler.setFormatter(
 )
 logger.addHandler(diagnostic_file_handler)
 
+
+class RedactBotToken(logging.Filter):
+    TOKEN_IN_URL = re.compile(r"bot\d{6,}:[A-Za-z0-9_-]{30,}")
+
+    def filter(self, record):
+        message = record.getMessage()
+        if self.TOKEN_IN_URL.search(message):
+            record.msg = self.TOKEN_IN_URL.sub("bot<token>", message)
+            record.args = ()
+        if record.exc_info and not record.exc_text:
+            record.exc_text = logging.Formatter().formatException(record.exc_info)
+        if record.exc_text:
+            record.exc_text = self.TOKEN_IN_URL.sub("bot<token>", record.exc_text)
+        return True
+
+
+for log_handler in (*logging.getLogger().handlers, diagnostic_file_handler):
+    log_handler.addFilter(RedactBotToken())
+
 # Feature modules (features/): blocklist, German-requirement check, saved-job status.
 from features import access, admins, alert_settings, companies, job_level, keyboards, ops_alerts, saved_status, search_pages, send_filters, workplace, workwise, personio, job_tasks
 from features import handlers as feature_handlers
