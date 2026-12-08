@@ -7400,7 +7400,8 @@ def view_alert_details(update: Update, context: CallbackContext):
         conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute(
-            "SELECT * FROM alerts WHERE id = %s", (alert_id,)
+            "SELECT * FROM alerts WHERE id = %s AND chat_id = %s",
+            (alert_id, query.from_user.id)
         )
         alert = cursor.fetchone()
 
@@ -7532,7 +7533,8 @@ def toggle_alert_status(update: Update, context: CallbackContext):
         conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute(
-            "UPDATE alerts SET is_active = %s, admin_paused = 0 WHERE id = %s", (new_status, alert_id)
+            "UPDATE alerts SET is_active = %s, admin_paused = 0 WHERE id = %s AND chat_id = %s",
+            (new_status, alert_id, query.from_user.id)
         )
         conn.commit()
     finally:
@@ -7577,8 +7579,10 @@ def delete_alert_confirm(update: Update, context: CallbackContext):
         conn = get_db_connection()
         cursor = conn.cursor()
 
-        cursor.execute("DELETE FROM sent_jobs WHERE alert_id = %s", (alert_id,))
-        cursor.execute("DELETE FROM alerts WHERE id = %s", (alert_id,))
+        cursor.execute("DELETE FROM sent_jobs WHERE alert_id = %s AND chat_id = %s",
+                       (alert_id, query.from_user.id))
+        cursor.execute("DELETE FROM alerts WHERE id = %s AND chat_id = %s",
+                       (alert_id, query.from_user.id))
 
         conn.commit()
     finally:
@@ -7641,7 +7645,8 @@ def edit_alert_start(update: Update, context: CallbackContext):
         conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute(
-            "SELECT * FROM alerts WHERE id = %s", (alert_id,)
+            "SELECT * FROM alerts WHERE id = %s AND chat_id = %s",
+            (alert_id, query.from_user.id)
         )
         alert = cursor.fetchone()
     finally:
@@ -7775,9 +7780,13 @@ def update_alert_baseline_threaded(
         conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute(
-            "UPDATE alerts SET filters = %s WHERE id = %s",
-            (filters_json, alert_id),
+            "UPDATE alerts SET filters = %s WHERE id = %s AND chat_id = %s",
+            (filters_json, alert_id, chat_id),
         )
+        if cursor.rowcount == 0:
+            conn.commit()
+            query.edit_message_text("❌ Alert not found.")
+            return
         conn.commit()
 
         # 2. Scrape for jobs with new filters
