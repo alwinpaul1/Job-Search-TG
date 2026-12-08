@@ -5055,13 +5055,8 @@ class AdaptiveJobBERTMatcher:
                     semantic_score = float(similarities[i])
 
                     if semantic_score >= threshold:
-                        # Calculate comprehensive relevance
-                        final_score = self._calculate_comprehensive_relevance(
-                            job, query, semantic_score,
-                        )
-
                         job["semantic_score"] = semantic_score
-                        job["final_score"] = final_score
+                        job["final_score"] = semantic_score
                         job["threshold_used"] = threshold
                         relevant_jobs.append(job)
                 except Exception as e:
