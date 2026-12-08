@@ -5,8 +5,9 @@ Judging them all before showing anything would take minutes (each LinkedIn
 posting is fetched at one every 1.5-3 s), so jobs are judged as the user pages:
 before a page is shown, enough jobs are judged to fill it, and the next page is
 judged in the background while the user reads this one. A rejected job (not
-about the search keywords, or on-site for a "remote" search) is removed from
-the list, so pages fill with jobs that passed.
+about the search keywords, on-site for a "remote" search, or for an experience
+level the search's filter didn't select) is removed from the list, so pages
+fill with jobs that passed.
 
 The check is the alerts' check (send_filters.Check): full description, Jev,
 then Gemini, then Clef, answers stored in job_checks and shared with alerts that use the

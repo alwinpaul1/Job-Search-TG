@@ -9,9 +9,10 @@ answers, in one request:
 For alerts whose location is "Remote", the same request also asks where the
 work is done (workplace): on-site jobs are dropped unless the alert allows them.
 
-Workwise and Personio jobs have no experience level, so for alerts with an
-experience filter the request also asks which level the posting is written
-for (job_level): jobs for a level the alert didn't select are dropped.
+For alerts with an experience filter the request also asks which level the
+posting is written for (job_level), whatever the source: no source applies
+the filter itself. Jobs the model is fairly sure are for a level the alert
+didn't select are dropped.
 
 A job is judged only on its full description and sent only after a model
 has judged it (owner's rule, 2026-10-23). Jev answers; when Jev can't be
@@ -185,12 +186,15 @@ class Check:
         no_description or models_down (the last two: not judged yet)."""
         link = job["Link"]
         questions = self.questions
-        check_level = self.levels is not None and job_level.is_career_site(link)
+        check_level = self.levels is not None
         if check_level:
             questions = {**questions, job_level.CHECK_KEY: job_level.QUESTION}
         answers = _stored(cursor, link, [*questions, _CLOSED_KEY])
         if _CLOSED_KEY in answers:
             return "closed"
+        if self.fit_key in answers and job_fit.off_topic(answers[self.fit_key]):
+            logger.info(f"Off-topic for '{self.keywords}' (P={answers[self.fit_key]}): {job.get('Title', '')[:80]}")
+            return "off_topic"
         missing = {k: q for k, q in questions.items() if k not in answers}
 
         if missing and self.models_down:

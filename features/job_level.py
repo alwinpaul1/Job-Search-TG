@@ -1,20 +1,26 @@
-"""Seniority of career-site jobs: which LinkedIn experience level does the posting ask for?
+"""Seniority of a job: which LinkedIn experience level does the posting ask for?
 
-LinkedIn jobs carry a level that the alert's experience filter (Internship,
-Entry level, Associate, Mid-Senior level, Director, Executive) applies to.
-Workwise and Personio postings have no such field, so the filter did nothing
-for them: alert 28 "Junior AI Engineer" (Entry / Associate / Internship) got
-a "Senior Data Scientist/ML Ops Engineer" from a Personio feed (2026-11-02).
+The alert's experience filter (Internship, Entry level, Associate, Mid-Senior
+level, Director, Executive) reaches no source by itself. Workwise and Personio
+postings have no level field: alert 28 "Junior AI Engineer" (Entry / Associate
+/ Internship) got a "Senior Data Scientist/ML Ops Engineer" from a Personio
+feed (2026-11-02). LinkedIn's guest search ignores f_E, and Indeed is not
+given it: alerts without Mid-Senior selected got 161 Senior/Lead/Head-titled
+LinkedIn jobs in 14 days (2026-12-08).
 
-For those jobs only, and only when the alert has an experience filter, Jev (or
-Gemini, then Clef) reads the full posting and gives a probability for each LinkedIn level.
-The job is dropped when the most likely level is not one the alert selected.
+So for every job of an alert that has an experience filter, Jev (or Gemini,
+then Clef) reads the full posting and gives a probability for each LinkedIn
+level. The job is dropped when the levels the alert selected get less than
+MIN_ALLOWED of the probability together: the model must be fairly sure the
+posting is for another level. Dropping whenever the most likely level was
+not selected lost postings the model was split on (0.44 against 0.56).
 The answer is stored per job (it doesn't depend on the alert).
 """
 import json
 
 # Stored per job; bump on any change of meaning.
 CHECK_KEY = "level1"
+MIN_ALLOWED = 0.3
 
 INTERNSHIP = "internship"
 ENTRY = "entry"
@@ -59,7 +65,7 @@ QUESTION = {
 
 
 def is_career_site(link):
-    """Workwise and Personio postings: the sources that have no experience level."""
+    """Workwise and Personio postings (bot.py gives them the 14-day backfill)."""
     return "workwise.io/" in (link or "") or ".jobs.personio.de/" in (link or "")
 
 
@@ -82,14 +88,22 @@ def encode(answer):
     return ",".join(f"{k}={v:.4f}" for k, v in values.items())
 
 
+def _probabilities(stored):
+    return {k: float(v) for k, v in (part.split("=") for part in stored.split(","))}
+
+
 def most_likely(stored):
-    probs = {k: float(v) for k, v in (part.split("=") for part in stored.split(","))}
+    probs = _probabilities(stored)
     return max(probs, key=probs.get)
 
 
+def allowed_probability(stored, allowed):
+    return sum(p for level, p in _probabilities(stored).items() if level in allowed)
+
+
 def wrong_level(stored, allowed):
-    """True when the posting most likely asks for a level the alert didn't select."""
-    return most_likely(stored) not in allowed
+    """True when the model is fairly sure the posting asks for a level the alert didn't select."""
+    return allowed_probability(stored, allowed) < MIN_ALLOWED
 
 
 if __name__ == "__main__":
@@ -111,7 +125,9 @@ if __name__ == "__main__":
     stored = encode({"probabilities": {"internship": 0, "entry": 0.1, "associate": 0.2, "mid_senior": 0.7,
                                        "director": 0, "executive": 0}})
     assert stored.startswith("internship=0.0000,entry=0.1000") and most_likely(stored) == MID_SENIOR
-    assert wrong_level(stored, {ENTRY, ASSOCIATE}) and not wrong_level(stored, {ASSOCIATE, MID_SENIOR})
+    assert wrong_level(stored, {ENTRY}) and wrong_level(stored, {INTERNSHIP, ASSOCIATE})
+    assert not wrong_level(stored, {ENTRY, ASSOCIATE}) and not wrong_level(stored, {ASSOCIATE, MID_SENIOR})
+    assert abs(allowed_probability(stored, {ENTRY, ASSOCIATE}) - 0.3) < 1e-9
     for model in (jev, gemini_decision, clef):
         reply = model.ask({"search_keywords": "Backend Engineer", "job_title": "x", "job_description": senior},
                           {"q0": QUESTION})

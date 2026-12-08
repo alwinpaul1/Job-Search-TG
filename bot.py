@@ -5610,6 +5610,7 @@ def run_scrape_threaded(
                     user_id, sorted_jobs, keywords=search_keyword,
                     workplaces=workplace.allowed_for(
                         {"location": search_location, "filters": json.dumps(prefs)}),
+                    levels=job_level.allowed_for({"filters": json.dumps(prefs)}),
                 )
                 for job in sorted_jobs:
                     job.pop("Description", None)
