@@ -220,7 +220,7 @@ How to write the text:
 - **Server:** Ubuntu VPS, 8GB RAM
 - **Python:** 3.x in `.venv/`
 - **DB:** PostgreSQL (local), database `job_alerts`, user `jobbot`
-- **Logs:** `diagnostic.log` (main), `alert_monitor.log`, `bot_wrapper.log`
+- **Logs:** `diagnostic.log` (main), `alert_monitor.log`, `restart_history.log`: the bot creates them, and resets them at every start, with mode 600 (`owner_only_file`), because old lines can hold the bot token. `bot_wrapper.log` is a leftover of `run_bot.sh`; the bot doesn't write it
 - **Telegram token and DB creds:** in `.env` (gitignored)
 
 ## Git Commit Rules

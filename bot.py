@@ -161,8 +161,14 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+def owner_only_file(path):
+    os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600))
+    os.chmod(path, 0o600)
+    return path
+
+
 # Diagnostic logger - logs to both file and console
-diagnostic_file_handler = logging.FileHandler("diagnostic.log")
+diagnostic_file_handler = logging.FileHandler(owner_only_file("diagnostic.log"))
 diagnostic_file_handler.setFormatter(
     logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 )
@@ -195,7 +201,7 @@ logging.getLogger("features").addHandler(diagnostic_file_handler)
 
 # Alert monitoring logger
 alert_logger = logging.getLogger("alert_monitor")
-alert_handler = logging.FileHandler("alert_monitor.log")
+alert_handler = logging.FileHandler(owner_only_file("alert_monitor.log"))
 alert_handler.setFormatter(logging.Formatter("%(asctime)s | %(message)s"))
 alert_logger.addHandler(alert_handler)
 alert_logger.setLevel(logging.INFO)
@@ -491,7 +497,7 @@ def trigger_self_restart():
     
     try:
         # Log the restart
-        with open("restart_history.log", "a") as f:
+        with open(owner_only_file("restart_history.log"), "a") as f:
             f.write(f"{datetime.now().isoformat()} - Self-restart triggered\n")
             f.write(f"  Status: {crash_monitor.get_health_status()}\n")
         
