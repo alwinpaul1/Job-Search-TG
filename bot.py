@@ -6252,7 +6252,7 @@ def scrape_linkedin_with_adaptive_jobbert(
         "ai", "artificial intelligence", "machine learning", "ml",
         "deep learning", "neural", "data science"
     ]
-    has_ai_terms = any(term in keyword_lower for term in ai_terms)
+    has_ai_terms = any(re.search(rf"\b{re.escape(term)}\b", keyword_lower) for term in ai_terms)
 
     if has_ai_terms:
         logger.info(
