@@ -52,6 +52,7 @@ SCHEMA_SQL = """
 MAX_FETCHES = 25
 # Answers older than this are deleted; the checker stops seeing a job long before.
 _KEEP_DAYS = 14
+MAX_UNREAD_LOGGED = 10
 _PRUNE_EVERY_S = 6 * 3600
 _MODELS_BACK = ("models", "A model is judging jobs again")
 # Stored for a closed LinkedIn posting, so it isn't fetched again.
@@ -285,12 +286,17 @@ def apply(jobs, *, cursor, keywords, blocked, no_german, workplaces=None, levels
 
     check = Check(keywords, no_german=no_german, workplaces=workplaces, levels=levels)
     to_send = []
+    unread = []
     for job in kept:
         verdict = check.job(cursor, job)
         if verdict == SEND:
             to_send.append(job)
         else:
             stats[verdict] += 1
+            if verdict == "no_description":
+                unread.append(job["Link"])
+    if unread:
+        logger.info(f"No description for '{keywords}', {len(unread)} waiting: {' '.join(unread[:MAX_UNREAD_LOGGED])}")
     stats["by_gemini"] = check.by_gemini
     stats["by_clef"] = check.by_clef
     return to_send, stats
