@@ -4858,6 +4858,7 @@ def scrape_linkedin(keyword, location, filters_dict, max_pages=None):
 
 
 JOBQUEST_DATE_MAP = {"r86400": 24, "r604800": 168, "r2592000": 720}
+ALERT_ANY_TIME_TPR = "r604800"
 JOBQUEST_JOBTYPE_MAP = {"F": "fulltime", "P": "parttime", "C": "contract", "I": "internship"}
 
 
@@ -5081,7 +5082,7 @@ def adapt_scrape_depth(keyword, location, scraped, new_count):
     return st["depth"]
 
 
-def _jobquest_scrape_multi_board(keyword, location, filters_dict, results_wanted=None):
+def _jobquest_scrape_multi_board(keyword, location, filters_dict, results_wanted=None, any_time_tpr=None):
     """Multi-board scrape: LinkedIn + Indeed → bot-shape dicts.
 
     LinkedIn uses the fast guest-API scraper (`scrape_linkedin`) — ~3x faster than
@@ -5102,6 +5103,9 @@ def _jobquest_scrape_multi_board(keyword, location, filters_dict, results_wanted
     import time as _time
 
     fdict = filters_dict or {}
+    career_site_hours_old = _bot_filters_to_jobquest_kwargs(fdict)[0].get("hours_old")
+    if any_time_tpr and not fdict.get("f_TPR"):
+        fdict = {**fdict, "f_TPR": any_time_tpr}
     base_kw, job_types = _bot_filters_to_jobquest_kwargs(fdict)
     depth, TIMEOUT = _scrape_plan(keyword, location)
     per_site = min(results_wanted, depth) if results_wanted else depth
@@ -5205,7 +5209,7 @@ def _jobquest_scrape_multi_board(keyword, location, filters_dict, results_wanted
         )
 
     _record_scrape_duration(keyword, location, _time.time() - _scrape_t0, per_site)
-    return (li_jobs or []) + _jobquest_df_to_bot_jobs(ig_df) + _career_site_jobs(keyword, location, base_kw.get("hours_old"), job_types)
+    return (li_jobs or []) + _jobquest_df_to_bot_jobs(ig_df) + _career_site_jobs(keyword, location, career_site_hours_old, job_types)
 
 
 def _known_companies():
@@ -5276,7 +5280,7 @@ def _career_site_jobs(keyword, location, hours_old, job_types):
 
 def scrape_linkedin_with_adaptive_jobbert(
     keyword, location, filters_dict,
-    max_pages=None, progress_msg=None, user_id=None
+    max_pages=None, progress_msg=None, user_id=None, any_time_tpr=None
 ):
     """Adaptive JobBERT filtering with memory management (thread-safe).
 
@@ -5304,7 +5308,8 @@ def scrape_linkedin_with_adaptive_jobbert(
     results_wanted = (max_pages * 25) if max_pages else None
     scrape_start = time.time()
     all_scraped_jobs = _jobquest_scrape_multi_board(
-        keyword, location, filters_dict or {}, results_wanted=results_wanted
+        keyword, location, filters_dict or {}, results_wanted=results_wanted,
+        any_time_tpr=any_time_tpr,
     )
     scrape_duration = time.time() - scrape_start
 
@@ -7470,6 +7475,7 @@ def check_single_alert(alert, bot: Bot):
             found_jobs = scrape_linkedin_with_adaptive_jobbert(
                 alert["keywords"], alert["location"], filter_dict,
                 progress_msg=None, user_id=scheduler_user_id,
+                any_time_tpr=ALERT_ANY_TIME_TPR,
             )
         finally:
             alert_ai_lock.release()
