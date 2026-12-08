@@ -5610,6 +5610,10 @@ class AdaptiveJobBERTMatcher:
         )
 
 
+LINKEDIN_SEARCH_RETRY_WAITS_S = (3, 6)
+LINKEDIN_SEARCH_RETRIES = 4
+
+
 def scrape_linkedin(keyword, location, filters_dict, max_pages=None):
     """Reusable and DYNAMIC scraping function.
     Set max_pages to a number to limit page scraping, or None to scrape all.
@@ -5634,6 +5638,9 @@ def scrape_linkedin(keyword, location, filters_dict, max_pages=None):
     )
 
     page_number = 0
+    start_index = 0
+    refused_in_a_row = 0
+    retries_left = LINKEDIN_SEARCH_RETRIES
     while True:
         if max_pages and page_number >= max_pages:
             logger.info(
@@ -5641,7 +5648,6 @@ def scrape_linkedin(keyword, location, filters_dict, max_pages=None):
             )
             break
 
-        start_index = page_number * 25
         url = (f"https://www.linkedin.com/jobs-guest/jobs/api/"
                f"seeMoreJobPostings/search?keywords={quote_plus(keyword)}"
                f"&location={quote_plus(location)}&start={start_index}"
@@ -5650,6 +5656,13 @@ def scrape_linkedin(keyword, location, filters_dict, max_pages=None):
         try:
             time.sleep(1.5)  # Be respectful to LinkedIn's servers
             response = requests.get(url, headers=headers, timeout=10)
+            if (response.status_code == 429 and retries_left > 0
+                    and refused_in_a_row < len(LINKEDIN_SEARCH_RETRY_WAITS_S)):
+                time.sleep(LINKEDIN_SEARCH_RETRY_WAITS_S[refused_in_a_row])
+                refused_in_a_row += 1
+                retries_left -= 1
+                continue
+            refused_in_a_row = 0
             response.raise_for_status()
             if response.status_code != 200:
                 # LinkedIn's anti-bot block answers 999, which raise_for_status()
@@ -5695,6 +5708,7 @@ def scrape_linkedin(keyword, location, filters_dict, max_pages=None):
                 except (AttributeError, TypeError):
                     continue
 
+            start_index += len(job_cards)
             page_number += 1
 
         except requests.exceptions.HTTPError as e:
@@ -5842,7 +5856,7 @@ def _jobquest_df_to_bot_jobs(df):
 #                  ran to the full 30 min and twice skipped the next round
 #                  (24 Oct 18:54, 25 Oct 03:54).
 _alert_scrape_state = {}
-_SCRAPE_PAGE = 25                  # LinkedIn guest API returns 25/page; the natural unit
+_SCRAPE_PAGE = 25                  # depth step per cycle (LinkedIn's guest API now returns 10 jobs a page)
 _SCHEDULER_INTERVAL_S = 30 * 60    # alert-check interval (see scheduler add_job)
 _active_alert_cache = {"n": 1, "ts": 0}
 
@@ -5971,8 +5985,8 @@ def _jobquest_scrape_multi_board(keyword, location, filters_dict, results_wanted
     per_site = min(results_wanted, depth) if results_wanted else depth
     # No hardcoded caps — scrape as much as is available, bounded only by the
     # adaptive per-alert time budget (per_site already = budget ceiling). LinkedIn
-    # paginates by 25; floor at 8 pages so the priority board always goes deep, then
-    # follow the adaptive depth. Indeed/Glassdoor scrape to the same budget depth.
+    # returns 10 jobs per request; floor at 8 requests so the priority board always
+    # goes deep, then follow the adaptive depth. Indeed scrapes to the same budget depth.
     li_pages = max(8, -(-per_site // 25))
     ig_per_site = per_site
 
