@@ -79,9 +79,8 @@ Key sections of `bot.py` in order:
 | 1760–2190 | Telegram handlers (start, search flow, alert CRUD, preferences, saved jobs) |
 | 2189–2330 | Admin stats — registered as **`/stats`** (not `/adminstats`) |
 | 2337–3480 | **Admin panel** — user list, alert details, pause/resume/delete, delete user, edit keywords/location/filters, Pause/Resume-All |
-| 3755–4490 | ML classifiers: `JobRelevanceEngine`†, `DynamicTermClassifier`, `TFIDFTermClassifier`, `CorpusOnlyClassifier`†, `PureMathematicalClassifier`, `UltraPureDynamicClassifier` († = dead code, never instantiated) |
 | 4493–4690 | Model lifecycle (`get_jobbert_model`, unload/reload under memory pressure) |
-| 4690–5400 | `AdaptiveJobBERTMatcher` — primary semantic matching (TechWolf/JobBERT-v3) |
+| 4690–5400 | `AdaptiveJobBERTMatcher`: title-similarity pre-filter before the models read the description (TechWolf/JobBERT-v3). A job passes when its title similarity reaches the adaptive threshold; there is no second score |
 | 5401–5990 | Scrapers: `scrape_linkedin` (guest API), `_jobquest_scrape_multi_board` (LinkedIn + Indeed concurrent), `scrape_linkedin_with_adaptive_jobbert` |
 | 6339–6470 | New-alert baseline population (`setup_alert_threaded`) |
 | 7201–7330 | Alert-update flow (edit alert → rescrape → dedup → baseline) |
