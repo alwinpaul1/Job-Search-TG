@@ -224,11 +224,11 @@ def _recent(hours_old, job):
                              and (datetime.now() - job["Date Posted"]).total_seconds() <= hours_old * 3600)
 
 
-def literal_titles(keyword, titles):
-    return {t for t in titles if matches_keyword(keyword, t)}
+def matching_titles(keyword, jobs):
+    return [job for job in jobs if matches_keyword(keyword, job["Title"])]
 
 
-def jobs(keyword, location, hours_old=None, job_types=(), relevant=literal_titles):
+def jobs(keyword, location, hours_old=None, job_types=(), relevant=matching_titles):
     _ensure_worker()
     try:
         searched = _search_enquiries(keyword)
@@ -236,20 +236,24 @@ def jobs(keyword, location, hours_old=None, job_types=(), relevant=literal_title
         logger.warning(f"Workwise search '{keyword}' failed: {e}")
         searched = []
     wanted = _wanted(location)
-    site = [e for v in list(_site_enquiries.values()) for e in v]
-    keep = relevant(keyword, [e["name"] for e in site])
-    on_sites = (e for e in site if e["name"] in keep)
-    unique = {e["id"]: e for e in [*searched, *on_sites]}
-    found = []
-    for enquiry in unique.values():
-        if (wanted and not wanted & _places(enquiry)) or not _type_ok(job_types, enquiry):
-            continue
-        try:
-            job = _to_job(enquiry)
-            if _recent(hours_old, job):
-                found.append(job)
-        except Exception as e:
-            logger.warning(f"Workwise job {enquiry.get('id')} failed: {e}")
+
+    def allowed(enquiry):
+        return (not wanted or wanted & _places(enquiry)) and _type_ok(job_types, enquiry)
+
+    def read(enquiries):
+        jobs_read = []
+        for enquiry in enquiries:
+            try:
+                job = _to_job(enquiry)
+                if _recent(hours_old, job):
+                    jobs_read.append(job)
+            except Exception as e:
+                logger.warning(f"Workwise job {enquiry.get('id')} failed: {e}")
+        return jobs_read
+
+    from_search = {e["id"]: e for e in searched if allowed(e)}
+    on_sites = {e["id"]: e for v in list(_site_enquiries.values()) for e in v if e["id"] not in from_search and allowed(e)}
+    found = read(from_search.values()) + relevant(keyword, read(on_sites.values()))
     logger.info(f"🔍 [WORKWISE] '{keyword}'@'{location}': {len(found)} jobs")
     return found
 

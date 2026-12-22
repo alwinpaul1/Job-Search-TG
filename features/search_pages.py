@@ -1,11 +1,11 @@
 """Live search (🚀 Start Search): Jev reads each job's full posting, a page at a time.
 
-The scrape returns up to a few hundred jobs, ranked by JobBERT on the title.
+The scrape returns up to a few hundred jobs, newest first.
 Judging them all before showing anything would take minutes (each LinkedIn
 posting is fetched at one every 1.5-3 s), so jobs are judged as the user pages:
 before a page is shown, enough jobs are judged to fill it, and the next page is
 judged in the background while the user reads this one. A rejected job (not
-about the search keywords, on-site for a "remote" search, or for an experience
+about the search keywords, another kind of position, on-site for a "remote" search, or for an experience
 level the search's filter didn't select) is removed from the list, so pages
 fill with jobs that passed.
 

@@ -194,7 +194,7 @@ for log_handler in (*logging.getLogger().handlers, diagnostic_file_handler):
     log_handler.addFilter(RedactBotToken())
 
 # Feature modules (features/): blocklist, German-requirement check, saved-job status.
-from features import access, admins, alert_settings, companies, job_level, keyboards, ops_alerts, saved_status, search_pages, send_filters, workplace, workwise, personio, job_tasks
+from features import access, admins, alert_settings, companies, feed_search, job_level, keyboards, ops_alerts, saved_status, search_pages, send_filters, workplace, workwise, personio
 from features import handlers as feature_handlers
 from features import schema as feature_schema
 logging.getLogger("features").addHandler(diagnostic_file_handler)
@@ -212,7 +212,7 @@ alert_logger.setLevel(logging.INFO)
 # load/unload cycle, repeated encodes, glibc arenas), and one production recovery
 # freed exactly 0MB via gc -- the signature of native memory. So log RSS next to
 # Python-traced memory: traced flat while RSS climbs means the leak is in a C
-# extension (lxml/psycopg2/torch), not in Python objects.
+# extension (lxml/psycopg2), not in Python objects.
 MEMPROF = os.getenv("JQ_MEMPROF") == "1"
 _memprof_baseline = None
 if MEMPROF:
@@ -270,99 +270,9 @@ def log_memprof(rss_mb: float):
 # Global thread pool for concurrent operations with proper cleanup
 executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="JobQuest")
 
-# Enhanced lock system for thread safety with deadlock detection
-class DeadlockDetectableLock:
-    """Thread lock with deadlock detection and auto-recovery"""
-    def __init__(self, name="UnnamedLock", timeout=300):
-        self._lock = threading.RLock()
-        self._name = name
-        self._timeout = timeout
-        self._holder = None
-        self._holder_time = None
-        self._lock_count = 0
-        self._meta_lock = threading.Lock()
-        
-    def acquire(self, blocking=True, timeout=-1):
-        """Acquire lock with deadlock detection"""
-        if timeout == -1:
-            timeout = self._timeout
-            
-        acquired = self._lock.acquire(blocking=blocking, timeout=timeout)
-        
-        if acquired:
-            with self._meta_lock:
-                self._holder = threading.current_thread().name
-                self._holder_time = time.time()
-                self._lock_count += 1
-                logger.debug(f"🔒 Lock '{self._name}' acquired by {self._holder} (count: {self._lock_count})")
-        else:
-            with self._meta_lock:
-                if self._holder and self._holder_time:
-                    held_duration = time.time() - self._holder_time
-                    logger.warning(
-                        f"⚠️ Failed to acquire lock '{self._name}'. "
-                        f"Held by: {self._holder} for {held_duration:.1f}s"
-                    )
-        
-        return acquired
-    
-    def release(self):
-        """Release lock and update tracking"""
-        try:
-            with self._meta_lock:
-                self._lock_count -= 1
-                if self._lock_count <= 0:
-                    self._holder = None
-                    self._holder_time = None
-                    self._lock_count = 0
-                logger.debug(f"🔓 Lock '{self._name}' released (remaining count: {self._lock_count})")
-            self._lock.release()
-        except Exception as e:
-            logger.error(f"❌ Error releasing lock '{self._name}': {e}")
-    
-    def force_release(self):
-        """Force release in case of deadlock - use with extreme caution"""
-        logger.warning(f"🆘 FORCE RELEASING lock '{self._name}' - potential deadlock recovery")
-        with self._meta_lock:
-            old_holder = self._holder
-            old_count = self._lock_count
-            self._holder = None
-            self._holder_time = None
-            self._lock_count = 0
-            logger.critical(f"🔓 Force released lock previously held by: {old_holder} (count was: {old_count})")
-
-        # Release the RLock the correct number of times instead of replacing it
-        # This ensures waiting threads can acquire the lock
-        try:
-            for _ in range(max(old_count, 1)):
-                try:
-                    self._lock.release()
-                except RuntimeError:
-                    # Lock wasn't held, that's fine
-                    break
-        except Exception as e:
-            logger.error(f"❌ Error during force release: {e}")
-            # Last resort: create new lock but log warning about orphaned threads
-            logger.critical(f"⚠️ Creating new lock - any waiting threads will be orphaned!")
-            self._lock = threading.RLock()
-    
-    def get_status(self):
-        """Get current lock status for monitoring"""
-        with self._meta_lock:
-            if self._holder and self._holder_time:
-                return {
-                    'locked': True,
-                    'holder': self._holder,
-                    'held_duration': time.time() - self._holder_time,
-                    'lock_count': self._lock_count
-                }
-            return {'locked': False}
-
-# Enhanced lock system
 db_lock = threading.RLock()
 search_ai_lock = threading.Lock()
 alert_ai_lock = threading.Lock()
-model_lock = DeadlockDetectableLock("ModelLock", timeout=180)  # 3 min timeout
 memory_cleanup_lock = threading.Lock()
 scheduler_lock = threading.Lock()
 
@@ -532,34 +442,19 @@ def emergency_memory_recovery():
     Emergency memory recovery procedure.
     Called when memory is critically high and normal cleanup isn't working.
     """
-    global _global_jobbert_model, _global_adaptive_matcher
     import gc
     
     logger.critical("🆘 EMERGENCY MEMORY RECOVERY INITIATED")
     
     try:
-        # Step 1: Force unload all models
-        logger.info("Step 1: Force unloading models...")
-        _global_jobbert_model = None
-        _global_adaptive_matcher = None
-        
-        # Step 2: Clear all caches
-        logger.info("Step 2: Clearing caches...")
-        try:
-            import torch
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
-        except Exception:
-            pass
-        
-        # Step 3: Force garbage collection multiple times
-        logger.info("Step 3: Aggressive garbage collection...")
+        # Step 1: Force garbage collection multiple times
+        logger.info("Step 1: Aggressive garbage collection...")
         for i in range(5):
             gc.collect()
             time.sleep(0.5)
         malloc_trim()
         
-        # Step 4: Check memory after recovery
+        # Step 2: Check memory after recovery
         try:
             import psutil
             process = psutil.Process(os.getpid())
@@ -954,9 +849,8 @@ cpu_tracker = CPUTracker(update_interval=2.0)
 
 # Stop signals during startup. Until main() starts the scheduler nothing is in
 # flight, so SIGTERM keeps its default action: the kernel ends the process at
-# once, even while the main thread sits in a long C call such as the ~50 s
-# sentence-transformers import (a Python handler would wait for that to
-# return). From scheduler start until polling (well under a second) this
+# once, even while the main thread sits in a long C call (a Python handler
+# would wait for that to return). From scheduler start until polling (well under a second) this
 # handler covers the first alert check; then main() hands over to PTB.
 def exit_during_startup(signum, frame):
     logger.info(f"🛑 Received signal {signum} during startup, exiting")
@@ -966,51 +860,6 @@ def exit_during_startup(signum, frame):
         logger.warning("⚠️ Alert check still running; exiting anyway")
     logging.shutdown()
     os._exit(0)
-
-# Optional imports for enhanced features
-try:
-    from sklearn.metrics.pairwise import cosine_similarity
-    SKLEARN_AVAILABLE = True
-except ImportError:
-    logger.warning(
-        "⚠️ scikit-learn not available. Using basic relevance scoring only."
-    )
-    SKLEARN_AVAILABLE = False
-
-    # Fallback cosine similarity function
-    def cosine_similarity(a, b):
-        """Simple cosine similarity fallback when sklearn is not available"""
-        import numpy as np
-        if np is not None:
-            dot_product = np.dot(a, b.T)
-            norm_a = np.linalg.norm(a, axis=1, keepdims=True)
-            norm_b = np.linalg.norm(b, axis=1, keepdims=True)
-            return dot_product / (norm_a * norm_b.T)
-        # Very basic fallback - just return random similarities
-        if hasattr(a, "shape"):
-            return [[0.5] * len(b) for _ in range(len(a))]
-        return [[0.5]]
-
-# Advanced semantic matching imports
-try:
-    from sentence_transformers import SentenceTransformer
-    SENTENCE_TRANSFORMERS_AVAILABLE = True
-    logger.info(
-        "✅ Sentence transformers available for advanced semantic matching"
-    )
-except ImportError:
-    logger.warning(
-        "⚠️ sentence-transformers not available. "
-        "Install with: pip install sentence-transformers"
-    )
-    SENTENCE_TRANSFORMERS_AVAILABLE = False
-
-# Import numpy separately for statistical operations
-try:
-    import numpy as np
-except ImportError:
-    logger.warning("⚠️ numpy not available for statistical analysis")
-    np = None
 
 warnings.filterwarnings(
     action="ignore",
@@ -2471,8 +2320,6 @@ def admin_stats(update: Update, context: CallbackContext):
 • Checked Out: {pool_stats['checked_out']}
 
 🤖 **Model Status**
-• JobBERT Loaded: {'Yes' if _global_jobbert_model else 'No'}
-• Model Usage Count: {_model_usage_count}
 """
 
         update.message.reply_text(stats_msg, parse_mode=ParseMode.MARKDOWN)
@@ -3934,17 +3781,8 @@ def job_list_page(chat_id, jobs, page, kind="search", header=""):
     return create_paginated_job_message(jobs, page, kind, _saved_links(chat_id, page_links), header)
 
 
-# Global model instance to avoid reloading
-_global_jobbert_model = None
-_model_load_attempted = False
-_global_adaptive_matcher = None
-_model_last_used = None
-_model_usage_count = 0
-
 # Memory management constants
 MAX_MEMORY_MB = 2500  # Maximum memory before cleanup
-MODEL_IDLE_TIMEOUT = 600  # 10 minutes of inactivity before unloading (optimized for faster memory release)
-MAX_MODEL_USES = 200  # Unload model after this many uses to prevent memory fragmentation
 
 
 def get_memory_usage():
@@ -4055,11 +3893,10 @@ def check_memory_health():
     # Check process memory usage
     if current_memory > MAX_MEMORY_MB * 0.9:
         status = "CRITICAL"
-        recommendations.append("Immediate model unload required")
+        recommendations.append("Immediate memory cleanup required")
         recommendations.append("Force garbage collection")
     elif current_memory > MAX_MEMORY_MB * 0.8:
         status = "WARNING"
-        recommendations.append("Consider unloading model")
         recommendations.append("Schedule memory cleanup")
     elif current_memory > MAX_MEMORY_MB * 0.7:
         status = "CAUTION"
@@ -4105,632 +3942,13 @@ def malloc_trim():
 def force_memory_cleanup():
     """Aggressive memory cleanup"""
     import gc
-    import torch
-    
-    # Clear GPU cache if available
-    try:
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-            logger.info("🧹 Cleared GPU cache")
-    except Exception:
-        pass
-    
+
     # Force garbage collection multiple times
     for _ in range(3):
         gc.collect()
     
     malloc_trim()
     logger.info(f"🧹 Memory cleanup completed. Current usage: {get_memory_usage():.1f} MB")
-
-
-def unload_jobbert_model():
-    """Unload the JobBERT model to free memory with enhanced error handling"""
-    global _global_jobbert_model, _model_load_attempted, _model_last_used, _model_usage_count
-    
-    lock_acquired = False
-    try:
-        # Try to acquire lock with timeout
-        lock_acquired = model_lock.acquire(timeout=30)
-        
-        if not lock_acquired:
-            logger.error("⚠️ Failed to acquire model_lock for unloading - potential deadlock")
-            # Try force release if deadlocked
-            lock_status = model_lock.get_status()
-            if lock_status.get('locked') and lock_status.get('held_duration', 0) > 60:
-                logger.warning("🆘 Forcing lock release to unload model")
-                model_lock.force_release()
-                lock_acquired = model_lock.acquire(timeout=10)
-            
-            if not lock_acquired:
-                logger.error("❌ Cannot unload model - lock unavailable")
-                return
-        
-        if _global_jobbert_model is not None:
-            logger.info("🗑️ Unloading JobBERT model to free memory...")
-            try:
-                del _global_jobbert_model
-                _global_jobbert_model = None
-                _model_load_attempted = False
-                _model_last_used = None
-                _model_usage_count = 0
-                logger.info("✅ Model deleted from memory")
-            except Exception as del_error:
-                logger.error(f"❌ Error deleting model: {del_error}")
-                _global_jobbert_model = None  # Set to None anyway
-
-            # The matcher singleton caches self.model — if we leave that ref,
-            # the ~500MB model survives this unload and no memory is freed.
-            if _global_adaptive_matcher is not None:
-                _global_adaptive_matcher.model = None
-            
-            try:
-                # Don't acquire memory_cleanup_lock here - we already hold model_lock
-                # This prevents deadlock with threads holding memory_cleanup_lock waiting for model_lock
-                force_memory_cleanup()
-                logger.info(f"✅ JobBERT model unloaded. Memory usage: {get_memory_usage():.1f} MB")
-            except Exception as cleanup_error:
-                logger.error(f"⚠️ Cleanup after unload failed: {cleanup_error}")
-                
-    except Exception as e:
-        logger.error(f"❌ Error in unload_jobbert_model: {e}", exc_info=True)
-    finally:
-        # Always release the lock if we acquired it
-        if lock_acquired:
-            try:
-                model_lock.release()
-            except Exception as release_error:
-                logger.error(f"❌ Error releasing lock in unload: {release_error}")
-
-
-def should_unload_model():
-    """Check if model should be unloaded based on memory and usage patterns (optimized for efficiency)"""
-    global _model_last_used, _model_usage_count
-    
-    current_memory = get_memory_usage()
-    memory_usage_ratio = current_memory / MAX_MEMORY_MB
-    
-    # 1. Critical memory situation - immediate unload required
-    if current_memory > MAX_MEMORY_MB:
-        logger.warning(f"🚨 Critical memory usage: {current_memory:.1f} MB > {MAX_MEMORY_MB} MB")
-        return True
-    
-    # 2. Usage-based unload to prevent memory fragmentation
-    if memory_usage_ratio > 0.8:  # Over 80% memory usage
-        dynamic_max_uses = max(50, int(MAX_MODEL_USES * (1 - memory_usage_ratio)))
-        if _model_usage_count >= dynamic_max_uses:
-            logger.info(f"🔄 Dynamic unload: {_model_usage_count} uses at {memory_usage_ratio:.1%} memory")
-            return True
-    elif _model_usage_count > MAX_MODEL_USES:
-        logger.info(f"🔄 Model used {_model_usage_count} times, unloading to prevent fragmentation")
-        return True
-    
-    # 3. Idle timeout - ONLY unload if there's memory pressure (efficient resource management)
-    if _model_last_used:
-        import time
-        idle_time = time.time() - _model_last_used
-        if idle_time > MODEL_IDLE_TIMEOUT:
-            # Smart logic: Only unload idle model if we need the memory
-            memory_pressure_threshold = 0.7  # 70% memory usage indicates pressure
-            is_memory_pressure = memory_usage_ratio > memory_pressure_threshold
-            
-            if is_memory_pressure:
-                logger.info(f"💤 Model idle for {idle_time/60:.1f} minutes under memory pressure ({memory_usage_ratio:.1%}), unloading")
-                return True
-            else:
-                # Model is idle but memory is healthy - keep it loaded for performance
-                logger.debug(f"⏰ Model idle for {idle_time/60:.1f} minutes but memory healthy ({memory_usage_ratio:.1%}), keeping loaded")
-                return False
-    
-    return False
-
-
-def get_jobbert_model():
-    """Get or load the JobBERT model with intelligent memory management and deadlock recovery"""
-    global _global_jobbert_model, _model_load_attempted, _model_last_used, _model_usage_count
-    import time
-    import threading
-
-    current_thread = threading.current_thread().name
-
-    # FAST PATH: If model is already loaded, return immediately without lock contention
-    # This dramatically reduces lock contention when model is already available
-    if _global_jobbert_model is not None and not should_unload_model():
-        _model_last_used = time.time()
-        _model_usage_count += 1
-        if _model_usage_count % 10 == 0:
-            logger.info(f"📊 Model usage: {_model_usage_count} times, Memory: {get_memory_usage():.1f} MB")
-        logger.debug(f"🚀 [FAST PATH] Model already loaded, returning immediately for thread: {current_thread}")
-        return _global_jobbert_model
-
-    # SLOW PATH: Need to load/reload the model - acquire lock
-    logger.info(f"🔍 [DIAG] get_jobbert_model() slow path called by thread: {current_thread}")
-    logger.info(f"🔍 [DIAG] Current model state: _global_jobbert_model={'loaded' if _global_jobbert_model else 'None'}, _model_load_attempted={_model_load_attempted}")
-
-    # Check lock status before attempting to acquire
-    lock_status = model_lock.get_status()
-    if lock_status.get('locked') and lock_status.get('held_duration', 0) > 300:
-        logger.critical(f"🚨 DEADLOCK DETECTED: model_lock held by {lock_status['holder']} for {lock_status['held_duration']:.1f}s")
-        logger.critical(f"🆘 Attempting automatic deadlock recovery...")
-        try:
-            model_lock.force_release()
-            logger.info(f"✅ Deadlock recovery successful - lock forcibly released")
-        except Exception as e:
-            logger.error(f"❌ Deadlock recovery failed: {e}")
-            return None
-
-    logger.info(f"🔍 [DIAG] Attempting to acquire model_lock...")
-    lock_start_time = time.time()
-
-    # Try to acquire lock with timeout and retry logic to prevent infinite hangs
-    max_retries = 2
-    retry_count = 0
-    lock_acquired = False
-
-    while retry_count < max_retries and not lock_acquired:
-        lock_acquired = model_lock.acquire(timeout=60)  # Reduced from 90s to 60s per attempt
-
-        if not lock_acquired:
-            retry_count += 1
-            elapsed = time.time() - lock_start_time
-            logger.warning(f"⚠️ Failed to acquire model_lock (attempt {retry_count}/{max_retries}, elapsed={elapsed:.1f}s)")
-
-            if retry_count < max_retries:
-                logger.info(f"🔄 Retrying lock acquisition in 2 seconds...")
-                time.sleep(2)  # Reduced from 3s to 2s
-            else:
-                logger.error(f"🚨 [CRITICAL] Failed to acquire model_lock after {max_retries} attempts ({elapsed:.1f}s total)")
-                logger.error(f"🔍 [DIAG] Possible deadlock detected. Attempting force recovery...")
-                
-                # Last resort: force release the lock
-                try:
-                    model_lock.force_release()
-                    logger.warning(f"🆘 Lock forcibly released. Attempting final acquisition...")
-                    lock_acquired = model_lock.acquire(timeout=30)
-                    if not lock_acquired:
-                        logger.critical(f"❌ Final lock acquisition failed even after force release")
-                        return None
-                    logger.info(f"✅ Successfully acquired lock after force release")
-                except Exception as e:
-                    logger.critical(f"❌ Force release failed: {e}")
-                    return None
-
-    try:
-        lock_acquired_time = time.time()
-        logger.info(f"🔍 [DIAG] model_lock acquired in {lock_acquired_time - lock_start_time:.3f} seconds")
-
-        # Double-check: another thread may have loaded the model while we waited for the lock
-        if _global_jobbert_model is not None and not should_unload_model():
-            logger.info(f"🔍 [DIAG] Model was loaded by another thread while waiting, returning immediately")
-            _model_last_used = time.time()
-            _model_usage_count += 1
-            return _global_jobbert_model
-
-        # Check if we should unload the model first
-        if _global_jobbert_model is not None and should_unload_model():
-            logger.info(f"🔍 [DIAG] Model needs to be unloaded")
-            unload_jobbert_model()
-
-        # Load model if not available
-        if _global_jobbert_model is None:
-            logger.info(f"🔍 [DIAG] Model is None, resetting _model_load_attempted")
-            _model_load_attempted = False  # Reset to allow reloading
-
-        if not _model_load_attempted:
-            logger.info(f"🔍 [DIAG] Starting model load attempt...")
-            _model_load_attempted = True
-
-            if not SENTENCE_TRANSFORMERS_AVAILABLE:
-                logger.warning("❌ Sentence transformers not available")
-                logger.error(f"🔍 [DIAG] CRITICAL: sentence-transformers library not available!")
-                return None
-
-            try:
-                # Pre-cleanup before loading
-                current_memory = get_memory_usage()
-                logger.info(f"💾 Current memory usage before loading: {current_memory:.1f} MB")
-                logger.info(f"🔍 [DIAG] Memory check complete, current_memory={current_memory:.1f} MB")
-
-                if current_memory > 800:  # Cleanup if using more than 800MB
-                    logger.info(f"🔍 [DIAG] Memory > 800MB, running cleanup WITHOUT acquiring memory_cleanup_lock (already have model_lock)")
-                    cleanup_start = time.time()
-                    # Don't acquire memory_cleanup_lock here - we already hold model_lock
-                    # This prevents deadlock with threads holding memory_cleanup_lock waiting for model_lock
-                    force_memory_cleanup()
-                    logger.info(f"🔍 [DIAG] Memory cleanup completed in {time.time() - cleanup_start:.3f} seconds")
-                    current_memory = get_memory_usage()  # Re-check after cleanup
-
-                logger.info("🤖 Loading mpnet model (this may take a moment)...")
-                resources_before_model = get_system_resources()
-                logger.info(f"🔍 [STAGE] MODEL_LOAD_START | model=mpnet")
-                logger.info(f"🔍 [RESOURCE] BEFORE_MODEL | mem={resources_before_model['mem_mb']:.1f}MB | cpu={resources_before_model['cpu_pct']:.1f}% | sys_mem_avail={resources_before_model['sys_mem_avail_mb']:.1f}MB | disk_read={resources_before_model['disk_read_mb']:.1f}MB")
-
-                # Check if there's enough available memory to load model (needs ~1GB)
-                sys_mem_avail = resources_before_model.get('sys_mem_avail_mb', 1000)
-                if sys_mem_avail < 500:  # Less than 500MB available
-                    logger.error(f"🚨 [CRITICAL] Insufficient memory to load model! Available: {sys_mem_avail:.1f}MB, Need: ~1000MB")
-                    logger.warning("⚠️ System may hang or swap heavily. Attempting load anyway with swap...")
-                    # Continue anyway since we now have swap space
-                logger.info(f"🔍 [DIAG] About to call SentenceTransformer('TechWolf/JobBERT-v3')...")
-                model_load_start = time.time()
-
-                # JobBERT-v3 is the official TalentCLEF 2025 benchmark winner for
-                # cross-lingual job title matching. Multilingual (EN/DE/ES/ZH),
-                # trained on 21M job-title/skill pairs via contrastive learning.
-                # Benchmarked vs 6 alternatives: highest discrimination (gap=0.715)
-                # vs mpnet 0.568, bge-m3 0.287, e5-large 0.079. General-purpose
-                # models lump all job titles as similar — only domain training works.
-                _global_jobbert_model = SentenceTransformer("TechWolf/JobBERT-v3")
-
-                model_load_end = time.time()
-                resources_after_model = get_system_resources()
-                logger.info(f"🔍 [STAGE] MODEL_LOAD_COMPLETE | model=mpnet | time={model_load_end - model_load_start:.3f}s")
-                logger.info(f"🔍 [RESOURCE] AFTER_MODEL | mem={resources_after_model['mem_mb']:.1f}MB (+{resources_after_model['mem_mb']-resources_before_model['mem_mb']:.1f}) | cpu={resources_after_model['cpu_pct']:.1f}% | disk_read={resources_after_model['disk_read_mb']:.1f}MB (+{resources_after_model['disk_read_mb']-resources_before_model['disk_read_mb']:.1f})")
-                logger.info(f"✅ mpnet loaded successfully in {model_load_end - model_load_start:.3f} seconds")
-                logger.info(f"🔍 [DIAG] Model loaded successfully, type: {type(_global_jobbert_model)}")
-
-            except Exception as e:
-                logger.error(f"❌ Failed to load mpnet: {e}")
-                logger.error(f"🔍 [DIAG] Exception details:", exc_info=True)
-                try:
-                    logger.info("🔄 Fallback: Loading all-MiniLM-L6-v2...")
-                    logger.info(f"🔍 [DIAG] Attempting fallback model load...")
-                    fallback_start = time.time()
-
-                    _global_jobbert_model = SentenceTransformer("all-MiniLM-L6-v2")
-
-                    logger.info(f"✅ Fallback model loaded successfully in {time.time() - fallback_start:.3f} seconds")
-                    logger.info(f"🔍 [DIAG] Fallback model loaded successfully")
-                except Exception as e2:
-                    logger.error(f"❌ Failed to load fallback model: {e2}")
-                    logger.error(f"🔍 [DIAG] Fallback model also failed:", exc_info=True)
-                    _global_jobbert_model = None
-                    return None
-        else:
-            logger.info(f"🔍 [DIAG] Model already loaded, skipping load attempt")
-
-        # Update usage tracking
-        if _global_jobbert_model is not None:
-            _model_last_used = time.time()
-            _model_usage_count += 1
-            logger.info(f"🔍 [DIAG] Model usage updated: count={_model_usage_count}, last_used={_model_last_used}")
-
-            # Log memory usage periodically
-            if _model_usage_count % 10 == 0:
-                logger.info(f"📊 Model usage: {_model_usage_count} times, Memory: {get_memory_usage():.1f} MB")
-        else:
-            logger.error(f"🔍 [DIAG] WARNING: Returning None - model failed to load!")
-
-        logger.info(f"🔍 [DIAG] Exiting get_jobbert_model(), returning {'model' if _global_jobbert_model else 'None'}")
-        return _global_jobbert_model
-
-    finally:
-        # CRITICAL: Always release the lock, even if an exception occurs
-        model_lock.release()
-        logger.info(f"🔍 [DIAG] model_lock released successfully")
-
-
-def get_adaptive_matcher():
-    """Get or create the AdaptiveJobBERTMatcher singleton"""
-    global _global_adaptive_matcher
-
-    if _global_adaptive_matcher is None:
-        logger.info("🔧 Creating AdaptiveJobBERTMatcher instance...")
-        _global_adaptive_matcher = AdaptiveJobBERTMatcher()
-        logger.info("✅ AdaptiveJobBERTMatcher created successfully")
-
-    return _global_adaptive_matcher
-
-
-class AdaptiveJobBERTMatcher:
-    def __init__(self):
-        self.model = None
-
-    def calculate_adaptive_relevance(self, jobs, query):
-        """Use JobBERT's natural understanding to filter jobs adaptively with memory management"""
-        import time
-        logger.info(f"🔍 [DIAG] calculate_adaptive_relevance() called with {len(jobs)} jobs, query='{query}'")
-
-        # Get fresh model instance (handles memory management internally)
-        logger.info(f"🔍 [DIAG] Calling get_jobbert_model()...")
-        model_fetch_start = time.time()
-        model = get_jobbert_model()
-        logger.info(f"🔍 [DIAG] get_jobbert_model() returned in {time.time() - model_fetch_start:.3f} seconds, model={'loaded' if model else 'None'}")
-
-        if not model:
-            logger.error("🚨 [CRITICAL] JobBERT model unavailable (lock timeout or load failure)")
-            # Returning [] here looked like a successful "0 relevant jobs" and
-            # silently starved alerts until restart. Every other failure path in
-            # this method falls back to keyword filtering — do the same.
-            logger.warning("⚠️ Falling back to basic keyword filtering for this run")
-            return self._fallback_basic_filter(jobs, query)
-
-        job_embeddings = None
-        query_embedding = None
-        similarities = None
-
-        try:
-            memory_before = get_memory_usage()
-            logger.debug(f"🤖 Processing {len(jobs)} jobs with JobBERT... Memory: {memory_before:.1f} MB")
-            logger.info(f"🔍 [DIAG] Memory before encoding: {memory_before:.1f} MB")
-
-            # Step 1: Encode everything with JobBERT
-            # JobBERT-v3 was trained on pure job titles (mean 10.56 tokens),
-            # NOT on title+company concatenations. Per TechWolf's docs, we
-            # encode titles only. Test showed +11.6% discrimination gap and
-            # +13% positive-match score vs the old "title + company" format.
-            logger.info(f"🔍 [DIAG] Creating job_texts list from {len(jobs)} jobs...")
-            job_texts = [job['Title'] for job in jobs]
-            logger.info(f"🔍 [DIAG] job_texts created, length={len(job_texts)}")
-
-            # Batch processing with error handling and memory monitoring
-            try:
-                # Monitor memory during encoding
-                if memory_before > MAX_MEMORY_MB * 0.8:  # 80% of max memory
-                    logger.warning(f"⚠️ High memory before encoding: {memory_before:.1f} MB")
-                    logger.info(f"🔍 [DIAG] High memory detected, running cleanup...")
-                    force_memory_cleanup()
-
-                resources_before_encode = get_system_resources()
-                logger.info(f"🔍 [STAGE] ENCODING_JOBS_START | jobs={len(job_texts)}")
-                logger.info(f"🔍 [RESOURCE] BEFORE_ENCODE | mem={resources_before_encode['mem_mb']:.1f}MB | cpu={resources_before_encode['cpu_pct']:.1f}% | threads={resources_before_encode['threads']}")
-                logger.info(f"🔍 [DIAG] About to encode {len(job_texts)} job texts with model.encode()...")
-                encode_start = time.time()
-                job_embeddings = model.encode(
-                    job_texts, show_progress_bar=False, convert_to_tensor=False
-                )
-                resources_after_encode = get_system_resources()
-                logger.info(f"🔍 [STAGE] ENCODING_JOBS_COMPLETE | time={time.time()-encode_start:.3f}s | shape={getattr(job_embeddings, 'shape', 'N/A')}")
-                logger.info(f"🔍 [RESOURCE] AFTER_ENCODE | mem={resources_after_encode['mem_mb']:.1f}MB (+{resources_after_encode['mem_mb']-resources_before_encode['mem_mb']:.1f}) | cpu={resources_after_encode['cpu_pct']:.1f}%")
-                logger.info(f"🔍 [DIAG] Job embeddings created in {time.time() - encode_start:.3f} seconds, shape={getattr(job_embeddings, 'shape', 'N/A')}")
-
-                logger.info(f"🔍 [STAGE] ENCODING_QUERY_START")
-                logger.info(f"🔍 [DIAG] About to encode query with model.encode()...")
-                query_encode_start = time.time()
-                query_embedding = model.encode(
-                    [query], show_progress_bar=False, convert_to_tensor=False
-                )
-                logger.info(f"🔍 [STAGE] ENCODING_QUERY_COMPLETE | time={time.time()-query_encode_start:.3f}s")
-                logger.info(f"🔍 [DIAG] Query embedding created in {time.time() - query_encode_start:.3f} seconds, shape={getattr(query_embedding, 'shape', 'N/A')}")
-                
-                memory_after_encoding = get_memory_usage()
-                logger.debug(f"📊 Memory after encoding: {memory_after_encoding:.1f} MB (+{memory_after_encoding - memory_before:.1f} MB)")
-                
-            except Exception as e:
-                logger.warning(f"❌ JobBERT encoding failed: {e}")
-                return self._fallback_basic_filter(jobs, query)
-
-            # Step 2: Check if we have embeddings before calculating similarities
-            if len(job_embeddings) == 0 or (hasattr(job_embeddings, 'shape') and job_embeddings.shape[0] == 0):
-                logger.info(f"ℹ️ No job embeddings to process (empty array after filtering). Returning 0 jobs.")
-                return []
-            
-            # Step 3: Calculate semantic similarities
-            try:
-                similarities = cosine_similarity(
-                    query_embedding, job_embeddings
-                )[0]
-            except Exception as e:
-                logger.warning(f"❌ Similarity calculation failed: {e}")
-                return self._fallback_basic_filter(jobs, query)
-
-            # Step 4: Adaptive threshold based on query specificity
-            try:
-                threshold = self._calculate_adaptive_threshold(
-                    query, similarities
-                )
-            except Exception as e:
-                logger.warning(f"❌ Threshold calculation failed: {e}")
-                threshold = 0.3  # Safe fallback threshold
-
-            # Step 5: Multi-factor scoring
-            relevant_jobs = []
-            for i, job in enumerate(jobs):
-                try:
-                    semantic_score = float(similarities[i])
-
-                    if semantic_score >= threshold:
-                        job["semantic_score"] = semantic_score
-                        job["final_score"] = semantic_score
-                        job["threshold_used"] = threshold
-                        relevant_jobs.append(job)
-                except Exception as e:
-                    logger.warning(
-                        "❌ Job scoring failed for "
-                        f"'{job.get('Title', 'Unknown')}': {e}"
-                    )
-                    continue  # Skip this job and continue with others
-
-            logger.info(
-                f"✅ JobBERT processing complete: "
-                f"{len(relevant_jobs)} relevant jobs"
-            )
-            
-            result = sorted(
-                relevant_jobs, key=lambda x: x.get("final_score", 0),
-                reverse=True
-            )
-            
-            return result
-
-        except Exception as e:
-            logger.error(f"❌ JobBERT processing failed completely: {e}")
-            logger.info("🔄 Falling back to basic keyword filtering")
-            return self._fallback_basic_filter(jobs, query)
-        
-        finally:
-            # Critical: Clean up embeddings to prevent memory leaks
-            try:
-                if job_embeddings is not None:
-                    del job_embeddings
-                if query_embedding is not None:
-                    del query_embedding
-                if similarities is not None:
-                    del similarities
-                
-                # Force cleanup after processing
-                import gc
-                gc.collect()
-                
-                memory_final = get_memory_usage()
-                logger.debug(f"🧹 Memory after cleanup: {memory_final:.1f} MB")
-                
-                # Check if we should unload the model after this operation
-                if should_unload_model():
-                    unload_jobbert_model()
-                    
-            except Exception as cleanup_error:
-                logger.warning(f"⚠️ Cleanup error (non-critical): {cleanup_error}")
-
-    def _calculate_adaptive_threshold(self, query, similarities):
-        """Improved adaptive threshold calculation"""
-        if np is not None:
-            similarities = np.array(similarities)
-        else:
-            return self._fallback_threshold_calculation(query, similarities)
-
-        query_words = query.lower().split()
-
-        potential_domain_indicators = 0
-        for word in query_words:
-            if (len(word) <= 4 and word.isupper()) or len(word) > 8 or \
-                    any(char.isdigit() for char in word):
-                potential_domain_indicators += 1
-
-        has_likely_domain_terms = potential_domain_indicators > 0
-        domain_ratio = (
-            potential_domain_indicators / len(query_words)
-            if query_words else 0
-        )
-
-        word_count = len(query_words)
-        avg_word_length = sum(len(word) for word in query_words) / max(
-            word_count, 1
-        )
-
-        complexity_score = min(
-            (word_count / 6.0) * 0.6 + (avg_word_length / 12.0) * 0.4, 1.0
-        )
-
-        sim_mean = float(similarities.mean())
-        sim_std = float(similarities.std())
-        sim_median = float(np.median(similarities))
-        sim_75th = float(np.percentile(similarities, 75))
-
-        if sim_std > 0.15:
-            base_threshold = min(sim_75th * 0.8, 0.45)
-        elif sim_std > 0.08:
-            base_threshold = min(sim_median + 0.1, 0.4)
-        elif sim_mean > 0.6:
-            base_threshold = min(sim_mean * 0.9, 0.5)
-        else:
-            base_threshold = max(sim_mean * 0.7, 0.25)
-
-        if has_likely_domain_terms:
-            domain_adjustment = 0.12 + (domain_ratio * 0.18)
-            logger.debug(
-                f"Domain-specific query detected: applying "
-                f"+{domain_adjustment:.3f} threshold boost"
-            )
-        else:
-            domain_adjustment = 0.0
-
-        complexity_adjustment = complexity_score * 0.10
-
-        sample_size = len(similarities)
-        if sample_size > 200:
-            size_adjustment = 0.03
-        elif sample_size < 50:
-            size_adjustment = -0.03
-        else:
-            size_adjustment = 0.0
-
-        final_threshold = (
-            base_threshold + domain_adjustment +
-            complexity_adjustment + size_adjustment
-        )
-
-        if has_likely_domain_terms:
-            min_threshold = 0.20
-            max_threshold = 0.65
-        else:
-            min_threshold = 0.15
-            max_threshold = 0.55
-
-        final_threshold = max(
-            min_threshold, min(max_threshold, final_threshold)
-        )
-
-        logger.debug(
-            f"Threshold calculation: base={base_threshold:.3f}, "
-            f"domain_adj={domain_adjustment:.3f}, "
-            f"complexity_adj={complexity_adjustment:.3f}, "
-            f"size_adj={size_adjustment:.3f}, "
-            f"final={final_threshold:.3f}, "
-            f"domain_detected={has_likely_domain_terms}"
-        )
-
-        return final_threshold
-
-    def _fallback_threshold_calculation(self, query, similarities):
-        """Fallback threshold calculation with domain awareness when numpy is
-        not available"""
-        sim_values = list(similarities)
-        sim_mean = sum(sim_values) / len(sim_values) if sim_values else 0.3
-
-        query_words = query.lower().split()
-        complexity_score = min(len(query_words) / 6.0, 1.0)
-
-        potential_domain_indicators = 0
-        for word in query_words:
-            if (len(word) <= 4 and word.isupper()) or len(word) > 8 or \
-                    any(char.isdigit() for char in word):
-                potential_domain_indicators += 1
-
-        has_likely_domain_terms = potential_domain_indicators > 0
-        domain_ratio = (
-            potential_domain_indicators / len(query_words)
-            if query_words else 0
-        )
-
-        base_threshold = max(sim_mean * 0.8, 0.25)
-        complexity_adjustment = complexity_score * 0.1
-
-        if has_likely_domain_terms:
-            domain_adjustment = 0.12 + (domain_ratio * 0.18)
-            max_threshold = 0.70
-            min_threshold = 0.25
-        else:
-            domain_adjustment = 0.0
-            max_threshold = 0.55
-            min_threshold = 0.15
-
-        final_threshold = base_threshold + complexity_adjustment \
-            + domain_adjustment
-
-        return max(min_threshold, min(max_threshold, final_threshold))
-
-    def _fallback_basic_filter(self, jobs, query):
-        """Fallback when JobBERT is not available - basic keyword matching"""
-        query_words = set(query.lower().split())
-        filtered_jobs = []
-
-        for job in jobs:
-            job_text = f"{job['Title']} {job['Company']}".lower()
-            job_words = set(job_text.split())
-
-            coverage = len(
-                query_words.intersection(job_words)
-            ) / len(query_words)
-
-            if coverage >= 0.5:
-                job["semantic_score"] = coverage
-                job["final_score"] = coverage
-                job["threshold_used"] = 0.5
-                filtered_jobs.append(job)
-
-        return sorted(
-            filtered_jobs, key=lambda x: x["final_score"], reverse=True
-        )
 
 
 LINKEDIN_SEARCH_RETRY_WAITS_S = (3, 6)
@@ -4975,7 +4193,7 @@ def _jobquest_df_to_bot_jobs(df):
 #   ema_dur      — EMA of measured scrape wall-time (drives the timeout)
 #   per_site     — results/site requested by the last scrape
 #   sec_per_job  — EMA of the alert's WHOLE time per requested result (scrape,
-#                  JobBERT matching, Jev filtering, sending; drives the depth
+#                  Jev filtering, sending; drives the depth
 #                  ceiling). Scrape time alone undercounted by ~30%, so rounds
 #                  ran to the full 30 min and twice skipped the next round
 #                  (24 Oct 18:54, 25 Oct 03:54).
@@ -5106,6 +4324,7 @@ def _jobquest_scrape_multi_board(keyword, location, filters_dict, results_wanted
     fdict = filters_dict or {}
     career_site_hours_old = _bot_filters_to_jobquest_kwargs(fdict)[0].get("hours_old")
     if any_time_tpr and not fdict.get("f_TPR"):
+        career_site_hours_old = CAREER_SITE_BACKFILL.total_seconds() / 3600
         fdict = {**fdict, "f_TPR": any_time_tpr}
     base_kw, job_types = _bot_filters_to_jobquest_kwargs(fdict)
     depth, TIMEOUT = _scrape_plan(keyword, location)
@@ -5233,34 +4452,6 @@ def _alert_keywords():
         db_pool.return_connection(conn)
 
 
-TITLE_MATCH_AT = 0.55
-TITLE_FLOOR = 0.45
-TITLE_TOP = 10
-_title_vectors = {}
-
-
-def _title_subject(text):
-    return job_tasks.subject_of(text)
-
-
-def _relevant_titles(keyword, titles):
-    model = get_jobbert_model()
-    if model is None:
-        return workwise.literal_titles(keyword, titles)
-    unique = list(dict.fromkeys(titles))
-    subjects = {t: _title_subject(t) for t in unique}
-    if len(_title_vectors) > 100_000:
-        _title_vectors.clear()
-    new = list({s for s in subjects.values() if s not in _title_vectors})
-    if new:
-        _title_vectors.update(zip(new, model.encode(new, normalize_embeddings=True, batch_size=64)))
-    phrases = [_title_subject(p) for p in (keyword or "").split(",") if p.strip()] or [keyword or ""]
-    wanted = model.encode(phrases, normalize_embeddings=True)
-    scored = sorted(((float((wanted @ _title_vectors[subjects[t]]).max()), t) for t in unique), reverse=True)
-    return {t for rank, (score, t) in enumerate(scored)
-            if score >= TITLE_MATCH_AT or (rank < TITLE_TOP and score >= TITLE_FLOOR)}
-
-
 CAREER_SITE_BACKFILL = timedelta(days=14)
 
 
@@ -5273,34 +4464,18 @@ def _career_site_jobs(keyword, location, hours_old, job_types):
     for name, source in (("Workwise", workwise), ("Personio", personio)):
         try:
             found += [{**job, "Date Posted": _format_relative_posted(job["Date Posted"])}
-                      for job in source.jobs(keyword, location, hours_old, job_types, _relevant_titles)]
+                      for job in source.jobs(keyword, location, hours_old, job_types, feed_search.relevant)]
         except Exception as e:
             logger.warning(f"{name} jobs failed: {e}")
     return found
 
 
-GERMAN_AI_TITLE_TERMS = re.compile(
-    r"\bki\b"
-    r"|künstliche\w*[\s-]+intelligenz"
-    r"|maschinelle\w*[\s-]+(?:lernen|sehen)"
-    r"|(?:machine|deep)-learning"
-    r"|neuronale\w*[\s-]+netz"
-    r"|datenwissenschaft"
-    r"|sprachmodell"
-    r"|bildverarbeitung"
-    r"|robotik"
-)
-
-
-def scrape_linkedin_with_adaptive_jobbert(
+def scrape_relevant_jobs(
     keyword, location, filters_dict,
     max_pages=None, progress_msg=None, user_id=None, any_time_tpr=None
 ):
-    """Adaptive JobBERT filtering with memory management (thread-safe).
-
-    Now uses JobQuest under the hood: LinkedIn + Indeed with Chrome TLS
-    stealth. JobBERT pipeline unchanged.
-    """
+    """Scrape every source, then remove repeats and sort newest first. Which jobs fit is decided later,
+    from the title and the full description (features/send_filters.py)."""
     import gc
     import time
 
@@ -5367,7 +4542,7 @@ def scrape_linkedin_with_adaptive_jobbert(
         return []
 
     if shutdown_requested.is_set():
-        # Fail rather than load JobBERT on the way out; the alert is retried next run.
+        # Fail rather than judge jobs on the way out; the alert is retried next run.
         raise RuntimeError("Shutting down: skipping AI filtering")
 
     if progress_msg:
@@ -5380,120 +4555,6 @@ def scrape_linkedin_with_adaptive_jobbert(
         )
 
     logger.info(f"🔍 [STAGE] AI_FILTERING_START | elapsed={time.time()-function_start:.2f}s")
-    logger.info(f"🔍 [DIAG] About to call get_adaptive_matcher()...")
-    matcher_start = time.time()
-    adaptive_matcher = get_adaptive_matcher()
-    logger.info(f"🔍 [STAGE] MATCHER_LOADED | time={time.time()-matcher_start:.3f}s | elapsed={time.time()-function_start:.2f}s")
-    logger.info(f"🔍 [DIAG] get_adaptive_matcher() returned in {time.time() - matcher_start:.3f} seconds, matcher={'valid' if adaptive_matcher else 'None'}")
-
-    logger.info(f"🔍 FILTER DEBUG: Starting analysis of query '{keyword}'")
-
-    keyword_lower = keyword.lower()
-    ai_terms = [
-        "ai", "artificial intelligence", "machine learning", "ml",
-        "deep learning", "neural", "data science"
-    ]
-    has_ai_terms = any(re.search(rf"\b{re.escape(term)}\b", keyword_lower) for term in ai_terms)
-
-    if has_ai_terms:
-        logger.info(
-            f"🎯 DOMAIN-SPECIFIC QUERY DETECTED: '{keyword}' contains AI terms"
-        )
-        pre_filtered_jobs = []
-        ai_keywords = [
-            "ai", "artificial intelligence", "machine learning", "ml",
-            "deep learning", "neural", "data science", "computer vision",
-            "nlp", "robotics", "algorithm", "tensorflow", "pytorch", "python"
-        ]
-
-        for job in all_scraped_jobs:
-            job_title_text = job["Title"].lower()
-            ai_match_score = 0
-            for ai_term in ai_keywords:
-                if ai_term in job_title_text:
-                    ai_match_score += 1
-            if GERMAN_AI_TITLE_TERMS.search(job_title_text):
-                ai_match_score += 1
-
-            if ai_match_score > 0:
-                pre_filtered_jobs.append(job)
-                logger.debug(
-                    f"✅ PRE-FILTER PASS: '{job['Title']}' "
-                    f"(AI score: {ai_match_score})"
-                )
-            else:
-                logger.debug(
-                    f"❌ PRE-FILTER FAIL: '{job['Title']}' "
-                    f"(No AI keywords found in title)"
-                )
-
-        logger.info(
-            f"🎯 PRE-FILTER RESULTS: {len(all_scraped_jobs)} → "
-            f"{len(pre_filtered_jobs)} jobs after AI keyword filtering"
-        )
-        jobs_to_analyze = pre_filtered_jobs
-    else:
-        logger.info(
-            f"📝 GENERIC QUERY: '{keyword}' - applying standard filtering"
-        )
-        jobs_to_analyze = all_scraped_jobs
-
-    if progress_msg:
-        loading_chars = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
-        loading_char = loading_chars[2]
-        progress_text = (
-            f"🤖 **AI Filtering** {loading_char}\n\n"
-            "🧠 _Applying semantic analysis..._"
-        )
-        safe_progress_update(progress_msg, progress_text, ParseMode.MARKDOWN)
-
-    logger.info(f"🔍 [DIAG] About to call adaptive_matcher.calculate_adaptive_relevance() with {len(jobs_to_analyze)} jobs")
-    ai_filter_start = time.time()
-
-    try:
-        final_jobs = adaptive_matcher.calculate_adaptive_relevance(
-            jobs_to_analyze, keyword
-        )
-        logger.info(f"🔍 [DIAG] calculate_adaptive_relevance() completed in {time.time() - ai_filter_start:.3f} seconds, returned {len(final_jobs)} jobs")
-    except MemoryError as e:
-        logger.error(f"🚨 Memory error in JobBERT processing: {e}")
-        logger.error(f"🔍 [DIAG] MemoryError in calculate_adaptive_relevance after {time.time() - ai_filter_start:.3f} seconds", exc_info=True)
-        logger.warning("⚠️ Running garbage collection and falling back to basic filtering...")
-        gc.collect()
-        final_jobs = adaptive_matcher._fallback_basic_filter(
-            jobs_to_analyze, keyword
-        )
-    except Exception as e:
-        logger.error(f"🚨 AdaptiveJobBERTMatcher failed: {e}", exc_info=True)
-        logger.error(f"🔍 [DIAG] Exception in calculate_adaptive_relevance after {time.time() - ai_filter_start:.3f} seconds", exc_info=True)
-        logger.warning("⚠️ Falling back to basic filtering due to error.")
-        final_jobs = adaptive_matcher._fallback_basic_filter(
-            jobs_to_analyze, keyword
-        )
-
-    logger.info("🎯 FINAL FILTERING RESULTS:")
-    logger.info(f"   📊 Original scraped: {len(all_scraped_jobs)}")
-    logger.info(f"   🎯 After pre-filter: {len(jobs_to_analyze)}")
-    logger.info(f"   ✅ Final relevant: {len(final_jobs)}")
-    filter_efficiency = 0
-    if all_scraped_jobs:
-        filter_efficiency = (
-            (len(all_scraped_jobs) - len(final_jobs)) /
-            len(all_scraped_jobs) * 100
-        )
-    logger.info(
-        f"   📈 Filter efficiency: {filter_efficiency:.1f}% filtered out"
-    )
-
-    if final_jobs:
-        logger.info("🎉 TOP MATCHES:")
-        for i, job in enumerate(final_jobs[:3]):
-            score = job.get("final_score", 0)
-            logger.info(
-                f"   {i+1}. '{job['Title']}' at {job['Company']} "
-                f"(score: {score:.3f})"
-            )
-
     if progress_msg:
         loading_chars = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
         loading_char = loading_chars[5]
@@ -5503,13 +4564,10 @@ def scrape_linkedin_with_adaptive_jobbert(
         )
         safe_progress_update(progress_msg, completion_text, ParseMode.MARKDOWN)
 
-    logger.info(f"🔍 [STAGE] SORTING_RESULTS | jobs={len(final_jobs)} | elapsed={time.time()-function_start:.2f}s")
+    logger.info(f"🔍 [STAGE] SORTING_RESULTS | jobs={len(all_scraped_jobs)} | elapsed={time.time()-function_start:.2f}s")
     final_jobs = sorted(
-        final_jobs,
-        key=lambda x: (
-            parse_date_posted_to_datetime(x["Date Posted"]),
-            x.get("final_score", 0)
-        ),
+        all_scraped_jobs,
+        key=lambda x: parse_date_posted_to_datetime(x["Date Posted"]),
         reverse=True
     )
 
@@ -5580,13 +4638,13 @@ def run_scrape_threaded(
                 ParseMode.MARKDOWN
             )
 
-            logger.info(f"🔍 [DIAG] About to call scrape_linkedin_with_adaptive_jobbert()...")
+            logger.info(f"🔍 [DIAG] About to call scrape_relevant_jobs()...")
             scrape_start = time.time()
-            sorted_jobs = scrape_linkedin_with_adaptive_jobbert(
+            sorted_jobs = scrape_relevant_jobs(
                 search_keyword, search_location, filters,
                 progress_msg=progress_msg, user_id=user_id,
             )
-            logger.info(f"🔍 [DIAG] scrape_linkedin_with_adaptive_jobbert() completed in {time.time() - scrape_start:.3f} seconds, returned {len(sorted_jobs) if sorted_jobs else 0} jobs")
+            logger.info(f"🔍 [DIAG] scrape_relevant_jobs() completed in {time.time() - scrape_start:.3f} seconds, returned {len(sorted_jobs) if sorted_jobs else 0} jobs")
 
             # Hide the user's blocked companies. Descriptions are dropped: the
             # job list goes into user_data, which PicklePersistence writes to disk.
@@ -6050,7 +5108,7 @@ def setup_alert_threaded(query, context, keywords, location, prefs):
             "f_WT": workplace_value,
         }
 
-        baseline_jobs = scrape_linkedin_with_adaptive_jobbert(
+        baseline_jobs = scrape_relevant_jobs(
             keywords, location, filter_dict,
             progress_msg=None, user_id=user_id
         )
@@ -7049,7 +6107,7 @@ def update_alert_baseline_threaded(user_id, show, alert_id, changes):
             "f_WT": workplace_value,
         }
 
-        baseline_jobs = scrape_linkedin_with_adaptive_jobbert(
+        baseline_jobs = scrape_relevant_jobs(
             keywords, location, filter_dict, progress_msg=None,
             user_id=user_id
         )
@@ -7346,6 +6404,8 @@ def check_all_alerts(bot: Bot):
             logger.info(f"🛑 Shutdown requested: stopping alert check after {i}/{len(active_alerts)} alerts")
             interrupted = True
             break
+        with scheduler_watchdog_lock:
+            last_scheduler_run['alert_check'] = time.time()
         # A cycle takes ~20 min. Re-read the alert so one deleted or paused
         # (by its user or an admin) since the cycle started gets nothing, and
         # edits to keywords, filters or settings apply right away.
@@ -7565,7 +6625,7 @@ def check_single_alert(alert, bot: Bot):
             
         try:
             logger.info(f"Alert AI lock acquired for background alert {alert['id']}.")
-            found_jobs = scrape_linkedin_with_adaptive_jobbert(
+            found_jobs = scrape_relevant_jobs(
                 alert["keywords"], alert["location"], filter_dict,
                 progress_msg=None, user_id=scheduler_user_id,
                 any_time_tpr=ALERT_ANY_TIME_TPR,
@@ -7676,10 +6736,11 @@ def check_single_alert(alert, bot: Bot):
             f"{duped} duped, {recency_skipped} old, "
             f"{fstats['blocked']} blocked co., {fstats['off_topic']} off-topic, "
             f"{fstats['needs_german']} need German, {fstats['wrong_place']} not remote, "
-            f"{fstats['wrong_level']} wrong level, "
+            f"{fstats['wrong_level']} wrong level, {fstats['wrong_position']} wrong position, "
             f"{fstats['closed']} closed, "
             f"deferred: {fstats['no_description']} no description, "
-            f"{fstats['models_down']} no model available; "
+            f"{fstats['models_down']} no model available, "
+            f"{fstats['waiting']} waiting for the next round; "
             f"{fstats['by_gemini']} judged by Gemini (Jev down), "
             f"{fstats['by_clef']} by Clef (Jev and Gemini down), "
             f"{len(jobs_to_send)} to send"
@@ -7708,6 +6769,9 @@ def check_single_alert(alert, bot: Bot):
         sent_count = 0
         for job in jobs_to_send:
             try:
+                if _already_sent(cursor, alert["chat_id"], job["_job_id"], job["Link"],
+                                 job["_canonical_title"], job["_canonical_company"]):
+                    continue
                 if _send_alert_job(bot, conn, cursor, alert, job):
                     sent_count += 1
                     time.sleep(1.2)
@@ -7902,12 +6966,6 @@ def main():
                         is_critical=isinstance(check_error, (MemoryError, SystemError))
                     )
                     
-                    # Try to recover from potential deadlocks
-                    lock_status = model_lock.get_status()
-                    if lock_status.get('locked') and lock_status.get('held_duration', 0) > 300:
-                        logger.critical(f"🚨 Detected stuck lock during alert check - forcing recovery")
-                        model_lock.force_release()
-                    
                     # Check if we should restart
                     if should_restart and AUTO_RESTART_ON_CRITICAL:
                         logger.critical("🔄 Too many alert check failures - triggering restart!")
@@ -7918,21 +6976,12 @@ def main():
                 # Don't acquire memory_cleanup_lock here - we hold scheduler_lock
                 force_memory_cleanup()
 
-                # Unload model if needed
-                if should_unload_model():
-                    unload_jobbert_model()
-                    
         except Exception as e:
             logger.error(f"❌ Memory-aware alert check failed: {e}", exc_info=True)
             logger.error(f"🔍 Alert check failed after {time.time() - start_time:.1f}s")
             try:
                 # Don't acquire memory_cleanup_lock - just run cleanup directly
                 force_memory_cleanup()
-                # Attempt deadlock recovery
-                lock_status = model_lock.get_status()
-                if lock_status.get('locked'):
-                    logger.warning(f"⚠️ Lock still held after failure - attempting recovery")
-                    model_lock.force_release()
             except Exception as cleanup_e:
                 logger.error(f"❌ Failed to cleanup after error: {cleanup_e}")
 
@@ -7964,11 +7013,7 @@ def main():
                 elif current_memory > MAX_MEMORY_MB * 0.7:  # 70% of max
                     logger.info("Running periodic memory cleanup...")
                     force_memory_cleanup()
-                    
-                    # Unload model if memory is still high
-                    if get_memory_usage() > MAX_MEMORY_MB * 0.8:
-                        unload_jobbert_model()
-                
+
                 # Reset memory warnings if we're in good shape
                 if get_memory_usage() < MAX_MEMORY_MB * 0.6:
                     crash_monitor.reset_memory_warnings()
@@ -8006,17 +7051,6 @@ def main():
                         f"Alert checker stuck for {time_since_alert/60:.1f} minutes", 
                         is_critical=True
                     )
-                    
-                    # Try to diagnose the issue
-                    lock_status = model_lock.get_status()
-                    if lock_status.get('locked'):
-                        logger.critical(f"🚨 Model lock is stuck! Held by: {lock_status['holder']} for {lock_status['held_duration']:.1f}s")
-                        logger.critical(f"🆘 Attempting automatic recovery...")
-                        try:
-                            model_lock.force_release()
-                            logger.info(f"✅ Lock forcibly released - scheduler should resume")
-                        except Exception as e:
-                            logger.critical(f"❌ Failed to release lock: {e}")
                     
                     # If scheduler is stuck for over 1 hour, trigger restart (reduced from 2 hours)
                     if time_since_alert > 3600 and AUTO_RESTART_ON_CRITICAL:
@@ -8101,10 +7135,6 @@ def main():
                         if status == 'CRITICAL':
                             logger.critical("🆘 CRITICAL STATUS - EXECUTING EMERGENCY MEASURES")
                             try:
-                                if _global_jobbert_model is not None:
-                                    unload_jobbert_model()
-                                    logger.info("✅ Emergency model unload completed")
-
                                 # Don't acquire memory_cleanup_lock - run cleanup directly to avoid deadlock
                                 force_memory_cleanup()
                                 logger.info("✅ Emergency cleanup completed")
@@ -8227,13 +7257,6 @@ def main():
                 logger.error("Network error: %s", context.error)
             elif isinstance(context.error, MemoryError):
                 logger.critical("Memory error! Attempting to free resources...")
-                gc.collect()
-                # Try to clear global models if memory is low
-                global _global_jobbert_model, _global_adaptive_matcher
-                if _global_jobbert_model:
-                    _global_jobbert_model = None
-                if _global_adaptive_matcher:
-                    _global_adaptive_matcher = None
                 gc.collect()
             else:
                 logger.error("Unexpected error: %s", context.error, exc_info=True)
@@ -8746,10 +7769,6 @@ def main():
             db_pool.close_all()
             logger.info("✅ Database pool closed")
             
-            # Clear global models to free memory
-            global _global_jobbert_model, _global_adaptive_matcher
-            _global_jobbert_model = None
-            _global_adaptive_matcher = None
             gc.collect()
             logger.info("✅ Memory cleanup complete")
             

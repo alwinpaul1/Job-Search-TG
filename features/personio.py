@@ -13,7 +13,7 @@ from pathlib import Path
 import requests
 from bs4 import BeautifulSoup
 
-from features.workwise import COUNTRY_NAMES, _fold, _recent, _wanted, literal_titles, matches_keyword
+from features.workwise import COUNTRY_NAMES, _fold, _recent, _wanted, matching_titles, matches_keyword
 
 logger = logging.getLogger(__name__)
 
@@ -243,13 +243,12 @@ def _places(position):
     return places | {_fold(o) for o in COUNTRY_NAMES["DE"]} | ({"remote"} if any("remote" in p for p in places) else set())
 
 
-def jobs(keyword, location, hours_old=None, job_types=(), relevant=literal_titles):
+def jobs(keyword, location, hours_old=None, job_types=(), relevant=matching_titles):
     wanted = {_fold(w) for w in _wanted(location)}
     found = []
     positions = [p for feed in list(_feeds.values()) for p in feed]
-    keep = relevant(keyword, [p["title"] for p in positions])
     for position in positions:
-        if position["title"] not in keep or not position["description"]:
+        if not position["description"]:
             continue
         if wanted and not wanted & _places(position):
             continue
@@ -262,6 +261,8 @@ def jobs(keyword, location, hours_old=None, job_types=(), relevant=literal_title
         }
         if _recent(hours_old, job):
             found.append(job)
+    found.sort(key=lambda job: job["Date Posted"] or datetime.min, reverse=True)
+    found = relevant(keyword, found)
     logger.info(f"🔍 [PERSONIO] '{keyword}'@'{location}': {len(found)} jobs")
     return found
 

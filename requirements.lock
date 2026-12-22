@@ -3,31 +3,23 @@
 # needs to get the same set back:
 #   uv venv --relocatable .venv --python 3.12 && uv pip sync --python .venv/bin/python requirements.lock
 # Regenerate: uv pip compile <inputs> --python-version 3.12 --python-platform x86_64-unknown-linux-gnu -o requirements.lock
-#
-# jobquest: the original wheel (/tmp/jobquest-0.1.12-py3-none-any.whl) is gone.
-# Its 14 source files are identical to this commit of github.com/alwinpaul1/JobQuest
-# (checked file by file, 2026-10-23), so it installs from there.
-# setuptools stays 80.9.0: APScheduler 3.6.3 (hard-pinned by python-telegram-bot
-# 13.13) imports pkg_resources, which setuptools 81 removed. Its open advisory
-# (PYSEC-2026-3447) only affects building sdists, which the VPS never does.
-annotated-doc==0.0.5
-    # via typer
 annotated-types==0.7.0
-    # via pydantic
+    # via
+    #   pydantic
 anyio==4.15.1
     # via
-    #   -r upg3.in
     #   httpx
     #   openai
 apify-fingerprint-datapoints==0.12.0
-    # via browserforge
+    # via
+    #   browserforge
 apscheduler==3.6.3
     # via
-    #   -r upg3.in
+    #   -r requirements.txt
     #   python-telegram-bot
 beautifulsoup4==4.13.5
     # via
-    #   -r upg3.in
+    #   -r requirements.txt
     #   jobquest
     #   markdownify
 browserforge==1.2.4
@@ -36,323 +28,227 @@ browserforge==1.2.4
     #   jobquest
 cachetools==4.2.2
     # via
-    #   -r upg3.in
+    #   -r requirements.txt
     #   python-telegram-bot
 camoufox==0.4.11
-    # via jobquest
+    # via
+    #   jobquest
 certifi==2026.10.19
     # via
-    #   -r upg3.in
+    #   -r requirements.txt
     #   curl-cffi
     #   httpcore
     #   httpx
     #   python-telegram-bot
     #   requests
 cffi==2.0.0
-    # via curl-cffi
+    # via
+    #   curl-cffi
 charset-normalizer==3.4.2
     # via
-    #   -r upg3.in
+    #   -r requirements.txt
     #   requests
 click==8.5.0
     # via
     #   browserforge
     #   camoufox
-    #   huggingface-hub
 cssselect==1.4.0
-    # via scrapling
-cuda-bindings==13.4.4
-    # via torch
-cuda-pathfinder==1.8.4
-    # via cuda-bindings
-cuda-toolkit==13.0.3.0
-    # via torch
+    # via
+    #   scrapling
 curl-cffi==0.15.0
-    # via jobquest
+    # via
+    #   jobquest
 distro==1.9.0
-    # via openai
-filelock==3.20.3
     # via
-    #   huggingface-hub
-    #   torch
-fsspec==2026.9.0
-    # via
-    #   -r upg3.in
-    #   huggingface-hub
-    #   torch
+    #   openai
 greenlet==3.5.0
     # via
     #   patchright
     #   playwright
 h11==0.16.0
-    # via httpcore
-hf-xet==1.7.0
-    # via huggingface-hub
+    # via
+    #   httpcore
 httpcore==1.0.9
-    # via httpx
+    # via
+    #   httpx
 httpx==0.28.1
     # via
-    #   huggingface-hub
     #   openai
-huggingface-hub==1.33.0
-    # via
-    #   sentence-transformers
-    #   tokenizers
-    #   transformers
 idna==3.15
     # via
-    #   -r upg3.in
+    #   -r requirements.txt
     #   anyio
     #   httpx
     #   requests
-jinja2==3.1.6
-    # via torch
 jiter==0.11.1
-    # via openai
-joblib==1.5.2
-    # via scikit-learn
+    # via
+    #   openai
 jobquest @ git+https://github.com/alwinpaul1/JobQuest@db4ff8015807e8e014d97e366a16af95cd0de613
-    # via -r upg3.in
+    # via
+    #   -r jq.in
 language-tags==1.3.1
-    # via camoufox
+    # via
+    #   camoufox
 lxml==6.1.0
     # via
-    #   -r upg3.in
+    #   -r requirements.txt
     #   camoufox
     #   scrapling
 markdown-it-py==4.0.0
-    # via rich
+    # via
+    #   rich
 markdownify==1.2.2
-    # via jobquest
-markupsafe==3.0.3
-    # via jinja2
+    # via
+    #   jobquest
 mdurl==0.1.2
-    # via markdown-it-py
-mpmath==1.3.0
-    # via sympy
+    # via
+    #   markdown-it-py
 msgspec==0.21.1
-    # via jobquest
-networkx==3.5
-    # via torch
+    # via
+    #   jobquest
 numpy==2.3.2
     # via
-    #   -r upg3.in
     #   camoufox
     #   jobquest
     #   pandas
-    #   scikit-learn
-    #   scipy
-    #   sentence-transformers
-    #   transformers
-nvidia-cublas==13.1.1.3
-    # via
-    #   cuda-toolkit
-    #   nvidia-cudnn-cu13
-    #   nvidia-cusolver
-nvidia-cuda-cupti==13.0.85
-    # via cuda-toolkit
-nvidia-cuda-nvrtc==13.0.88
-    # via
-    #   cuda-toolkit
-    #   nvidia-cublas
-nvidia-cuda-runtime==13.0.96
-    # via cuda-toolkit
-nvidia-cudnn-cu13==9.20.0.48
-    # via torch
-nvidia-cufft==12.0.0.61
-    # via cuda-toolkit
-nvidia-cufile==1.15.1.6
-    # via cuda-toolkit
-nvidia-curand==10.4.0.35
-    # via cuda-toolkit
-nvidia-cusolver==12.0.4.66
-    # via cuda-toolkit
-nvidia-cusparse==12.6.3.3
-    # via
-    #   cuda-toolkit
-    #   nvidia-cusolver
-nvidia-cusparselt-cu13==0.8.1
-    # via torch
-nvidia-nccl-cu13==2.29.7
-    # via torch
-nvidia-nvjitlink==13.4.92
-    # via
-    #   cuda-toolkit
-    #   nvidia-cufft
-    #   nvidia-cusolver
-    #   nvidia-cusparse
-nvidia-nvshmem-cu13==3.4.5
-    # via torch
-nvidia-nvtx==13.0.85
-    # via cuda-toolkit
 openai==1.102.0
-    # via -r upg3.in
+    # via
+    #   -r requirements.txt
 orjson==3.11.8
     # via
     #   camoufox
     #   scrapling
-packaging==25.0
-    # via
-    #   huggingface-hub
-    #   transformers
 pandas==3.0.3
-    # via jobquest
+    # via
+    #   jobquest
 patchright==1.58.2
-    # via jobquest
-pillow==13.0.0
-    # via -r upg3.in
+    # via
+    #   jobquest
 platformdirs==4.9.6
-    # via camoufox
+    # via
+    #   camoufox
 playwright==1.58.0
     # via
     #   camoufox
     #   jobquest
-protego==0.7.0
-    # via -r upg3.in
 psutil==7.0.0
-    # via -r upg3.in
+    # via
+    #   -r requirements.txt
 psycopg2-binary==2.9.10
-    # via -r upg3.in
+    # via
+    #   -r requirements.txt
 pycparser==3.0
-    # via cffi
+    # via
+    #   cffi
 pydantic==2.12.3
     # via
     #   jobquest
     #   openai
 pydantic-core==2.41.4
-    # via pydantic
+    # via
+    #   pydantic
 pyee==13.0.1
     # via
     #   patchright
     #   playwright
 pygments==2.20.0
-    # via rich
+    # via
+    #   rich
 pysocks==1.7.1
-    # via camoufox
+    # via
+    #   camoufox
 python-dateutil==2.9.0.post0
-    # via pandas
+    # via
+    #   pandas
 python-dotenv==1.2.2
-    # via -r upg3.in
+    # via
+    #   -r requirements.txt
 python-telegram-bot==13.13
-    # via -r upg3.in
+    # via
+    #   -r requirements.txt
 pytz==2025.2
     # via
-    #   -r upg3.in
+    #   -r requirements.txt
     #   apscheduler
     #   python-telegram-bot
 pyyaml==6.0.3
     # via
     #   camoufox
-    #   huggingface-hub
-    #   transformers
 regex==2025.10.23
     # via
     #   jobquest
-    #   transformers
 requests==2.33.0
     # via
-    #   -r upg3.in
+    #   -r requirements.txt
     #   camoufox
     #   jobquest
 rich==15.0.0
     # via
     #   curl-cffi
-    #   typer
-safetensors==0.6.2
-    # via transformers
-scikit-learn==1.7.1
-    # via
-    #   -r upg3.in
-    #   sentence-transformers
-scipy==1.16.3
-    # via
-    #   scikit-learn
-    #   sentence-transformers
 scrapling==0.4.7
-    # via jobquest
+    # via
+    #   jobquest
 screeninfo==0.8.1
-    # via camoufox
-sentence-transformers==5.6.0
-    # via -r upg3.in
+    # via
+    #   camoufox
 setuptools==80.9.0
     # via
-    #   -r upg3.in
     #   apscheduler
-    #   torch
-shellingham==1.5.4
-    # via typer
 six==1.17.0
     # via
-    #   -r upg3.in
+    #   -r requirements.txt
     #   apscheduler
     #   markdownify
     #   python-dateutil
 sniffio==1.3.1
-    # via openai
+    # via
+    #   openai
 soupsieve==2.9
     # via
-    #   -r upg3.in
+    #   -r requirements.txt
     #   beautifulsoup4
-sympy==1.14.0
-    # via torch
-threadpoolctl==3.6.0
-    # via scikit-learn
 tld==0.13.2
-    # via scrapling
-tls-client==1.0.1
-    # via jobquest
-tokenizers==0.22.1
-    # via transformers
-torch==2.13.0
     # via
-    #   -r upg3.in
-    #   sentence-transformers
+    #   scrapling
+tls-client==1.0.1
+    # via
+    #   jobquest
 tornado==6.5.9
     # via
-    #   -r upg3.in
+    #   -r requirements.txt
     #   python-telegram-bot
 tqdm==4.67.1
     # via
     #   camoufox
-    #   huggingface-hub
     #   openai
-    #   sentence-transformers
-    #   transformers
-transformers==5.10.0
-    # via
-    #   -r upg3.in
-    #   sentence-transformers
-triton==3.7.1
-    # via torch
-typer==0.27.3
-    # via transformers
 typing-extensions==4.16.0
     # via
     #   anyio
     #   beautifulsoup4
     #   camoufox
-    #   huggingface-hub
     #   openai
     #   pydantic
     #   pydantic-core
     #   pyee
     #   scrapling
-    #   sentence-transformers
-    #   torch
     #   typing-inspection
 typing-inspection==0.4.2
-    # via pydantic
+    # via
+    #   pydantic
 tzlocal==5.3.1
     # via
-    #   -r upg3.in
+    #   -r requirements.txt
     #   apscheduler
 ua-parser==1.0.2
-    # via camoufox
+    # via
+    #   camoufox
 ua-parser-builtins==202605
-    # via ua-parser
+    # via
+    #   ua-parser
 urllib3==2.8.0
     # via
-    #   -r upg3.in
+    #   -r requirements.txt
     #   requests
 w3lib==2.4.1
-    # via scrapling
+    # via
+    #   scrapling

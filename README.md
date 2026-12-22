@@ -14,7 +14,7 @@ Just click the link or search for `@JobQuestTG_Bot` in Telegram and send `/start
 
 ### Smart Job Search
 - **LinkedIn Integration**: Scrape job listings directly from LinkedIn
-- **AI-Powered Relevance**: Advanced semantic matching using JobBERT and adaptive algorithms
+- **AI-Powered Relevance**: Each job's title and full description are judged against your keywords by a decision model (Jev, with Gemini and Clef as backups)
 - **Smart Filtering**: Date posted, workplace type, experience level, and more
 - **Real-time Results**: Get job listings with detailed descriptions and direct links
 
@@ -25,7 +25,6 @@ Just click the link or search for `@JobQuestTG_Bot` in Telegram and send `/start
 - **Alert Management**: Create, edit, enable/disable, and delete alerts
 
 ### Intelligent Matching
-- **Semantic Search**: Uses sentence transformers for understanding job context
 - **Adaptive Thresholds**: Dynamic relevance scoring based on search results
 - **Multi-classifier System**: Combines TF-IDF, corpus analysis, and mathematical properties
 - **Quality Scoring**: Evaluates job quality based on multiple factors
@@ -126,9 +125,6 @@ Just click the link or search for `@JobQuestTG_Bot` in Telegram and send `/start
 - `psycopg2-binary==2.9.10` - PostgreSQL database adapter
 
 ### AI & Machine Learning
-- `scikit-learn==1.7.1` - Machine learning algorithms
-- `sentence-transformers==5.1.0` - Semantic text embeddings
-- `numpy==2.3.2` - Numerical computing
 
 ### Scheduling & Utilities
 - `APScheduler==3.6.3` - Background job scheduling
@@ -181,7 +177,7 @@ Just click the link or search for `@JobQuestTG_Bot` in Telegram and send `/start
 - **Scheduler**: Background task management
 
 ### AI Matching System
-- **JobBERT Matcher**: Semantic similarity using transformer models
+- **Job check** (`features/send_filters.py`): reads each job's title and full description and compares subject, position type and level with your keywords
 - **Adaptive Thresholds**: Dynamic relevance scoring
 - **Multi-classifier**: Combines multiple classification approaches
 - **Quality Assessment**: Job quality evaluation

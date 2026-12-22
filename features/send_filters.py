@@ -6,6 +6,10 @@ answers, in one request:
 - for "I don't speak German" alerts: does the posting require German?
   (german_requirement)
 
+For every alert the same request also asks whether the job is the kind and
+level of position the keywords name (job_position): "Junior AI Engineer" gets
+no senior job, "Working Student AI" no regular full-time job.
+
 For alerts whose location is "Remote", the same request also asks where the
 work is done (workplace): on-site jobs are dropped unless the alert allows them.
 
@@ -34,7 +38,7 @@ about once, across restarts too.
 import logging
 import time
 
-from features import clef, companies, gemini_decision, german_requirement, jev, job_fit, job_level, job_postings, job_tasks, ops_alerts, workplace
+from features import clef, companies, gemini_decision, german_requirement, jev, job_fit, job_level, job_position, job_postings, job_tasks, ops_alerts, workplace
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +55,7 @@ SCHEMA_SQL = """
 # LinkedIn fetches per alert per cycle. At 1.5 s spacing that is about 40 s.
 # Jobs past the cap are deferred and fetched in a later cycle.
 MAX_FETCHES = 25
+MAX_JUDGED = 60
 # Answers older than this are deleted; the checker stops seeing a job long before.
 _KEEP_DAYS = 14
 MAX_UNREAD_LOGGED = 10
@@ -125,6 +130,8 @@ def _read(reply, missing, model):
                 fresh[key] = workplace.encode(answer, model)
             elif key == job_level.CHECK_KEY:
                 fresh[key] = job_level.encode(answer)
+            elif key.startswith(job_position.CHECK_PREFIX):
+                fresh[key] = job_position.encode(answer, model, reply.get("clef_position"))
             else:
                 p = job_fit.unrelated_probability(answer)
                 if not 0.0 <= p <= 1.0:
@@ -140,12 +147,30 @@ MODELS = (("jev", jev), ("gemini", gemini_decision), ("clef", clef))
 _JEV_BACK = ("jev", "Jev or Gemini is judging jobs again")
 
 
+def _ask_clef(state, ask):
+    state = {**state, "subject": job_tasks.keyword_subject(state["search_keywords"])}
+    position = {name: q for name, q in ask.items() if q is job_position.QUESTION}
+    others = {name: q for name, q in ask.items() if name not in position}
+    answers = {}
+    if others:
+        reply = clef.ask(state, others)
+        if reply is None:
+            return None
+        answers.update(reply)
+    if position:
+        reply = clef.ask(state, {**position, "clef_position": job_position.CLEF_QUESTION})
+        if reply is None:
+            return None
+        answers.update(reply)
+    return answers
+
+
 def _judge(state, missing):
     """Ask Jev, else Gemini, else Clef. Returns (stored values, model name), or (None, None)."""
     # Question names are only for code; the models never see them.
     ask = {f"q{i}": q for i, q in enumerate(missing.values())}
     for name, model in MODELS:
-        reply = model.ask(state, ask)
+        reply = _ask_clef(state, ask) if model is clef else model.ask(state, ask)
         fresh = _read(reply, missing, name) if reply is not None else None
         if fresh is not None:
             return fresh, name
@@ -156,7 +181,7 @@ def _judge(state, missing):
 
 # Verdicts of Check.job(). Every one except SEND is also a key in apply()'s stats.
 SEND = "send"
-UNCHECKED = ("no_description", "models_down")   # couldn't be judged right now
+UNCHECKED = ("no_description", "models_down", "waiting")   # couldn't be judged right now
 
 
 class Check:
@@ -165,10 +190,11 @@ class Check:
     read the full description, ask the same questions and reuse the same
     stored answers."""
 
-    def __init__(self, keywords, *, no_german=False, workplaces=None, levels=None, max_fetches=MAX_FETCHES):
+    def __init__(self, keywords, *, no_german=False, workplaces=None, levels=None, max_fetches=MAX_FETCHES, max_judged=None):
         self.keywords = keywords
         self.fit_key = job_fit.check_key(keywords)
-        self.questions = {self.fit_key: job_fit.QUESTION}
+        self.position_key = job_position.check_key(keywords)
+        self.questions = {self.fit_key: job_fit.QUESTION, self.position_key: job_position.QUESTION}
         if no_german:
             self.questions[german_requirement.CHECK_KEY] = german_requirement.QUESTION
         if workplaces is not None:
@@ -177,13 +203,15 @@ class Check:
         self.workplaces = workplaces
         self.levels = levels
         self.budget = [max_fetches]
+        self.max_judged = max_judged
+        self.judged = 0
         self.models_down = False   # once every model failed, the rest of this run waits too
         self.by_gemini = 0
         self.by_clef = 0
 
     def job(self, cursor, job):
-        """SEND, or why not: off_topic, needs_german, wrong_place, wrong_level, closed,
-        no_description or models_down (the last two: not judged yet)."""
+        """SEND, or why not: off_topic, needs_german, wrong_place, wrong_level, wrong_position, closed,
+        no_description, models_down or waiting (the last three: not judged yet)."""
         link = job["Link"]
         questions = self.questions
         check_level = self.levels is not None
@@ -199,6 +227,8 @@ class Check:
 
         if missing and self.models_down:
             return "models_down"
+        if missing and self.max_judged is not None and self.judged >= self.max_judged:
+            return "waiting"
         if missing:
             description, closed = _description(job, self.budget)
             if closed:
@@ -208,6 +238,7 @@ class Check:
                 return "no_description"
             state = {"search_keywords": self.keywords, "job_title": job.get("Title", ""),
                      "job_description": description}
+            self.judged += 1
             fresh, model = _judge(state, missing)
             if fresh is None:
                 self.models_down = True
@@ -229,6 +260,12 @@ class Check:
         if job_fit.off_topic(answers[self.fit_key]):
             logger.info(f"Off-topic for '{self.keywords}' (P={answers[self.fit_key]}): {job.get('Title', '')[:80]}")
             return "off_topic"
+        stage = self._names_stage()
+        if stage is None:
+            return "models_down"
+        if stage and job_position.wrong_position(answers[self.position_key]):
+            logger.info(f"Wrong position for '{self.keywords}' (P={answers[self.position_key]}): {job.get('Title', '')[:80]}")
+            return "wrong_position"
         if check_level and job_level.wrong_level(answers[job_level.CHECK_KEY], self.levels):
             logger.info(f"Wrong level for '{self.keywords}' ({answers[job_level.CHECK_KEY]}): {job.get('Title', '')[:80]}")
             return "wrong_level"
@@ -243,6 +280,16 @@ class Check:
             return "wrong_place"
         return SEND
 
+    def _names_stage(self):
+        for name, model in MODELS:
+            try:
+                stage = job_position.names_stage(model.ask, self.keywords)
+            except (KeyError, TypeError, ValueError) as e:
+                logger.warning(f"Unusable keyword answer from {name}: {e}")
+                continue
+            if stage is not None:
+                return stage
+        return None
 
     def _duties(self, cursor, job):
         link = job["Link"]
@@ -269,9 +316,15 @@ class Check:
                         found = None
                     if found is not None:
                         break
-                if found is None:
-                    return "models_down"
-                stored = job_tasks.encode(found[1], name)
+                if found is not None:
+                    stored = job_tasks.encode(found[1], name)
+                else:
+                    try:
+                        stored = job_tasks.judge_whole(clef.ask, self.keywords, job.get("Title", ""), description)
+                    except (KeyError, TypeError, ValueError) as e:
+                        logger.warning(f"Unusable duty answer from clef: {e}")
+                    if stored is None:
+                        return "models_down"
             _store(cursor, link, {key: stored})
         if job_tasks.mention_only(stored):
             logger.info(f"Mention-only for '{self.keywords}' ({stored}): {job.get('Title', '')[:80]}")
@@ -283,12 +336,12 @@ def apply(jobs, *, cursor, keywords, blocked, no_german, workplaces=None, levels
     """Return (to_send, stats). `blocked` is a set of company keys; `workplaces`
     the allowed workplaces for a remote alert (workplace.allowed_for), else None;
     `levels` the experience levels the alert selected (job_level.allowed_for), else None."""
-    stats = {"blocked": 0, "off_topic": 0, "needs_german": 0, "wrong_place": 0, "wrong_level": 0, "closed": 0,
-             "no_description": 0, "models_down": 0, "by_gemini": 0, "by_clef": 0}
+    stats = {"blocked": 0, "off_topic": 0, "needs_german": 0, "wrong_place": 0, "wrong_level": 0, "wrong_position": 0, "closed": 0,
+             "no_description": 0, "models_down": 0, "waiting": 0, "by_gemini": 0, "by_clef": 0}
     kept, stats["blocked"] = companies.drop_blocked(jobs, blocked)
     _prune(cursor)
 
-    check = Check(keywords, no_german=no_german, workplaces=workplaces, levels=levels)
+    check = Check(keywords, no_german=no_german, workplaces=workplaces, levels=levels, max_judged=MAX_JUDGED)
     to_send = []
     unread = []
     for job in kept:

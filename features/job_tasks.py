@@ -9,6 +9,12 @@ SUBJECT_AT = 0.4
 SUBJECT_AT_BY_MODEL = {"gemini": 0.5}
 BULLETS = " \t•·-–—*▪●◦→✓✔►▶"
 NONE = "none"
+CLEF_SUBJECT_AT = 0.2
+CLEF_QUESTION = {
+    "type": "noul",
+    "instructions": "Is the subject or role named in `subject` a real part of the daily work of this job, going by "
+                    "`job_title` and `job_description`?",
+}
 POSITION_WORDS = re.compile(
     r"(?i)\b(working[\s-]?student|werkstudent(?:in|:in|\*in)?|werkstudierende[rn]?|"
     r"studentische[rn]? (?:aushilfe|hilfskraft|mitarbeiter(?:in)?)|internship|intern|praktikum|"
@@ -80,6 +86,14 @@ def judge(ask, keywords, title, company, description):
         return None
     pairs = [(float(reply[f"d{i}"]["noul"]), float(reply[f"s{i}"]["noul"])) for i in range(len(lines))]
     return lines, pairs
+
+
+def judge_whole(ask, keywords, title, description):
+    reply = ask({"search_keywords": keywords, "subject": keyword_subject(keywords), "job_title": title,
+                 "job_description": description}, {"q": CLEF_QUESTION})
+    if not reply:
+        return None
+    return f"{int(float(reply['q']['noul']) >= CLEF_SUBJECT_AT)}/1 clef"
 
 
 def on_subject(pairs, model="jev"):
