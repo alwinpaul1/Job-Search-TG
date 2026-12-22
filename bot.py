@@ -6718,7 +6718,7 @@ def check_single_alert(alert, bot: Bot):
 
         # Per-user filters: blocked companies, then Jev reads each job's full
         # description (Gemini, then Clef, if Jev is down): off-topic for the keywords, and
-        # German required for "I don't know German" alerts. A job whose
+        # German required for "Not proficient" alerts. A job whose
         # description or verdict isn't available yet is deferred to the next
         # cycle, never sent unchecked.
         jobs_to_send, fstats = send_filters.apply(

@@ -204,8 +204,8 @@ class _Handlers:
             f"{title}\n\n"
             f"📝 <b>Keywords:</b> {html.escape(alert['keywords'])}\n"
             f"📍 <b>Location:</b> {html.escape(alert['location'])}\n\n"
-            "With <b>I know German</b>, you get all matching jobs.\n\n"
-            "With <b>I don't know German</b>, each job description is read and "
+            "With <b>Proficient</b>, you get all matching jobs.\n\n"
+            "With <b>Not proficient</b>, each job description is read and "
             "only jobs that say German is required are skipped. Jobs where "
             "German is a plus, or that don't mention language, are still sent."
         )

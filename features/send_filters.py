@@ -3,7 +3,7 @@
 Order: company blocklist (no network), then Jev reads the FULL posting and
 answers, in one request:
 - for every alert: is the job about the alert's keywords? (job_fit)
-- for "I don't know German" alerts: does the posting require German?
+- for "Not proficient" alerts: does the posting require German?
   (german_requirement)
 
 For every alert the same request also asks whether the job is the kind and

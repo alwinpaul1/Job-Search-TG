@@ -13,8 +13,8 @@ SCHEMA_SQL = (
 ANY = "any"
 NO_GERMAN = "nogerman"
 LANGUAGES = {
-    ANY: "I know German",
-    NO_GERMAN: "I don't know German",
+    ANY: "Proficient",
+    NO_GERMAN: "Not proficient",
 }
 
 
