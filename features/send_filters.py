@@ -131,7 +131,7 @@ def _read(reply, missing, model):
             elif key == job_level.CHECK_KEY:
                 fresh[key] = job_level.encode(answer)
             elif key.startswith(job_position.CHECK_PREFIX):
-                fresh[key] = job_position.encode(answer, model, reply.get("clef_position"))
+                fresh[key] = job_position.encode(answer, model)
             else:
                 p = job_fit.unrelated_probability(answer)
                 if not 0.0 <= p <= 1.0:
@@ -149,7 +149,7 @@ _JEV_BACK = ("jev", "Jev or Gemini is judging jobs again")
 
 def _ask_clef(state, ask):
     state = {**state, "subject": job_tasks.keyword_subject(state["search_keywords"])}
-    position = {name: q for name, q in ask.items() if q is job_position.QUESTION}
+    position = {name: job_position.CLEF_QUESTION for name, q in ask.items() if q is job_position.QUESTION}
     others = {name: q for name, q in ask.items() if name not in position}
     answers = {}
     if others:
@@ -158,7 +158,7 @@ def _ask_clef(state, ask):
             return None
         answers.update(reply)
     if position:
-        reply = clef.ask(state, {**position, "clef_position": job_position.CLEF_QUESTION})
+        reply = clef.ask(state, position)
         if reply is None:
             return None
         answers.update(reply)
@@ -283,7 +283,7 @@ class Check:
     def _names_stage(self):
         for name, model in MODELS:
             try:
-                stage = job_position.names_stage(model.ask, self.keywords)
+                stage = job_position.names_stage(model.ask, self.keywords, name)
             except (KeyError, TypeError, ValueError) as e:
                 logger.warning(f"Unusable keyword answer from {name}: {e}")
                 continue

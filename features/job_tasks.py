@@ -9,7 +9,7 @@ SUBJECT_AT = 0.4
 SUBJECT_AT_BY_MODEL = {"gemini": 0.5}
 BULLETS = " \t•·-–—*▪●◦→✓✔►▶"
 NONE = "none"
-CLEF_SUBJECT_AT = 0.2
+CLEF_SUBJECT_AT = 0.6
 CLEF_QUESTION = {
     "type": "noul",
     "instructions": "Is the subject or role named in `subject` a real part of the daily work of this job, going by "

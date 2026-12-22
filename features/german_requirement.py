@@ -12,7 +12,8 @@ that, Jev read "with an engineering leader in German or English" as required
 and Gemini and Clef guessed "required" from ads written in German. One
 question for all three models since 2026-12-08, measured on 80 Personio and
 86 LinkedIn jobs labelled by hand (earlier question -> this one): Jev 78 -> 79
-and 86 -> 86, Gemini 76 -> 79 and 86 with this one, Clef 77 -> 78 and 83 -> 86. The
+and 86 -> 86, Gemini 76 -> 79 and 86 with this one, Clef 77 -> 78 and 83 -> 86
+(Clef 2, 2026-12-22: 79 and 84). The
 wording was first written for Gemini on the LinkedIn jobs, so for Jev and
 Clef both sets are unseen, for Gemini only the Personio one. The one Personio
 job all three still "miss" lists "Deutschkenntnisse in Wort und Schrift"

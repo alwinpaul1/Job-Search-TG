@@ -1,15 +1,10 @@
-"""Cloudflare's Clef decision model: the fallback when Jev can't answer.
+"""Cloudflare's Clef 2 decision model: the last fallback, when Jev and Gemini can't answer.
 
-Clef takes the same request as Jev (state + questions) and answers in the same
-shape, so send_filters passes it the identical request. Run through Workers
-AI's REST endpoint with a Cloudflare API token that has Workers AI access.
-
-Checked 2026-10-23 on the same hand-labelled jobs as Jev:
-- topic (job_fit), 339 jobs at P(unrelated) >= 0.7: dropped 37 of 75
-  off-topic, no on-topic or related job (Jev: 40, one related);
-- German (german_requirement), 106 ads: right send/skip on 105, never sent a
-  German-required job (Jev: 106).
-clef-flash did worse on both, so the full model is used.
+Clef 2 takes the same request as Jev (state + questions) and answers in the same
+shape. Run through Workers AI's REST endpoint with a Cloudflare API token that
+has Workers AI access. It replaced the first Clef on 2026-12-22 (same API and
+price). Its scores run lower than Jev's, so it has its own cut-offs in job_fit,
+job_position, job_tasks and workplace; retest them before changing MODEL.
 
 Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the environment (.env).
 """
@@ -24,7 +19,7 @@ logger = logging.getLogger(__name__)
 # Why the last ask() returned None, in a few words, for the admin report.
 last_error = ""
 
-MODEL = "clef"
+MODEL = "clef-2"
 _URL = "https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/@cf/cloudflare/" + MODEL
 
 

@@ -5,7 +5,8 @@ Systems" got 404 jobs in a week (2026-10-23), most of them Werkstudent jobs in
 logistics, HR or auditing. Jev reads the keywords, the title and the full
 description and says whether the job's own work is in that field.
 
-The job is dropped when Jev's (or Clef's) most likely answer is "unrelated";
+The job is dropped when the model's most likely answer is "unrelated" (for Clef
+also at P(unrelated) >= CLEF_DROP_AT, its probabilities are less extreme);
 "match" and "related" are sent (Alwin, 2026-11-01). The old rule, drop at
 P(unrelated) >= 0.7, sent jobs the model itself rated more unrelated than
 anything else (a Toyo Tires plant co-op for a hydrogen alert, 0.60).
@@ -18,6 +19,7 @@ to unrelated (2026-11-01).
 # Stored answers are keyed by this plus the keywords; bump it when the
 # question's meaning changes so old answers are not reused.
 CHECK_PREFIX = "fit3:"
+CLEF_DROP_AT = 0.4
 
 QUESTION = {'type': 'choice',
  'instructions': 'A job seeker set up a job alert with the search keywords in `search_keywords`. Decide how '
@@ -68,4 +70,5 @@ def encode(answer, model):
 
 
 def off_topic(stored):
-    return stored.split()[0] == "unrelated"
+    top, probability, *model = stored.split()
+    return top == "unrelated" or (model == ["clef"] and float(probability) >= CLEF_DROP_AT)

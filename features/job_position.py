@@ -1,6 +1,6 @@
 CHECK_PREFIX = "position1:"
-DROP_AT = {"jev": 0.5, "gemini": 0.5, "clef": 0.5}
-NAMED_AT = 0.8
+DROP_AT = {"jev": 0.5, "gemini": 0.5, "clef": 0.3}
+NAMED_AT = {"jev": 0.8, "gemini": 0.8, "clef": 0.45}
 FITS = "fits"
 DIFFERENT = "different"
 
@@ -64,23 +64,21 @@ def check_key(keywords):
     return CHECK_PREFIX + " ".join((keywords or "").lower().split())
 
 
-def encode(answer, model, clef_answer=None):
-    probability = float(answer["probabilities"][DIFFERENT])
-    if model == "clef":
-        probability = (probability + 1 - float(clef_answer["noul"])) / 2
+def encode(answer, model):
+    probability = 1 - float(answer["noul"]) if model == "clef" else float(answer["probabilities"][DIFFERENT])
     if not 0.0 <= probability <= 1.0:
         raise ValueError(f"probability {probability}")
     return f"{probability:.4f} {model}"
 
 
-def names_stage(ask, keywords):
+def names_stage(ask, keywords, model):
     key = " ".join((keywords or "").lower().split())
     if key not in _stages:
         reply = ask({"search_keywords": keywords}, {"q": NAMED_QUESTION})
         if reply is None:
             return None
-        _stages[key] = float(reply["q"]["noul"])
-    return _stages[key] >= NAMED_AT
+        _stages[key] = float(reply["q"]["noul"]) >= NAMED_AT[model]
+    return _stages[key]
 
 
 def wrong_position(stored):

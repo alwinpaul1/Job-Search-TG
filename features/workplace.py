@@ -26,8 +26,8 @@ Measured 2026-12-08, send/drop against hand labels. The wording was tuned on
 question -> this one):
   Jev    at 0.6:   Personio 50 -> 55, LinkedIn 79 -> 80
   Gemini at 0.55:  Personio 47 -> 55, LinkedIn 82 -> 82 (old question at its old 0.45)
-  Clef   at 0.6:   Personio 45 -> 53, LinkedIn 79 -> 78 (one on-site job at 0.52; kept
-                   anyway, Clef only judges when Jev and Gemini are both down)
+  Clef 2 at 0.5:   Personio 54, LinkedIn 82 (this question only, 2026-12-22; the first
+                   Clef had 53 and 78)
 Gemini's cut-off was picked on the Personio jobs (0.55 best) and held on the
 LinkedIn ones; at 0.45 it would drop 3 more remote Personio jobs. Two wordings
 that did better on the Personio jobs failed on the LinkedIn ones and were
@@ -40,7 +40,7 @@ hybrid and on-site jobs are still dropped, not that remote ones are kept.
 import json
 
 DROP_AT = 0.6
-DROP_AT_BY_MODEL = {"gemini": 0.55}
+DROP_AT_BY_MODEL = {"gemini": 0.55, "clef": 0.5}
 
 # Stored per job (the answer doesn't depend on the alert); bump on any change of meaning.
 CHECK_KEY = "workplace2"
