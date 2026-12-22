@@ -875,7 +875,7 @@ warnings.filterwarnings(
 # Starting admin set. At startup features/admins.py replaces its contents with
 # the `admins` table (seeded from this set once) and keeps it current when the
 # owner adds or removes an admin, so every `in ADMIN_USER_IDS` check stays live.
-ADMIN_USER_IDS = {7744296624, 510465154}  # Alwin + Aravind
+ADMIN_USER_IDS = {7744296624}  # Alwin
 # The master admin: manages admins and sees every invite (features/admins.py).
 OWNER_USER_ID = 7744296624  # Alwin
 ops_alerts.setup(OWNER_USER_ID)  # bot problems are reported to the owner
