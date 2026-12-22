@@ -6729,6 +6729,7 @@ def check_single_alert(alert, bot: Bot):
             no_german=alert_settings.skips_german_jobs(alert),
             workplaces=workplace.allowed_for(alert),
             levels=job_level.allowed_for(alert),
+            exact_role=alert_settings.wants_exact_role(alert),
         )
 
         logger.info(
@@ -6737,6 +6738,7 @@ def check_single_alert(alert, bot: Bot):
             f"{fstats['blocked']} blocked co., {fstats['off_topic']} off-topic, "
             f"{fstats['needs_german']} need German, {fstats['wrong_place']} not remote, "
             f"{fstats['wrong_level']} wrong level, {fstats['wrong_position']} wrong position, "
+            f"{fstats['other_role']} not the exact role, "
             f"{fstats['closed']} closed, "
             f"deferred: {fstats['no_description']} no description, "
             f"{fstats['models_down']} no model available, "

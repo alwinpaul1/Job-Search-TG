@@ -38,7 +38,7 @@ about once, across restarts too.
 import logging
 import time
 
-from features import clef, companies, gemini_decision, german_requirement, jev, job_fit, job_level, job_position, job_postings, job_tasks, ops_alerts, workplace
+from features import clef, companies, gemini_decision, german_requirement, jev, job_fit, job_level, job_position, job_postings, job_role, job_tasks, ops_alerts, workplace
 
 logger = logging.getLogger(__name__)
 
@@ -190,7 +190,7 @@ class Check:
     read the full description, ask the same questions and reuse the same
     stored answers."""
 
-    def __init__(self, keywords, *, no_german=False, workplaces=None, levels=None, max_fetches=MAX_FETCHES, max_judged=None):
+    def __init__(self, keywords, *, no_german=False, workplaces=None, levels=None, exact_role=False, max_fetches=MAX_FETCHES, max_judged=None):
         self.keywords = keywords
         self.fit_key = job_fit.check_key(keywords)
         self.position_key = job_position.check_key(keywords)
@@ -202,6 +202,7 @@ class Check:
         self.no_german = no_german
         self.workplaces = workplaces
         self.levels = levels
+        self.exact_role = exact_role
         self.budget = [max_fetches]
         self.max_judged = max_judged
         self.judged = 0
@@ -269,7 +270,11 @@ class Check:
         if check_level and job_level.wrong_level(answers[job_level.CHECK_KEY], self.levels):
             logger.info(f"Wrong level for '{self.keywords}' ({answers[job_level.CHECK_KEY]}): {job.get('Title', '')[:80]}")
             return "wrong_level"
-        if answers[self.fit_key].split()[0] == "related":
+        if self.exact_role:
+            verdict = self._role(cursor, job, answers[self.fit_key])
+            if verdict is not None:
+                return verdict
+        elif answers[self.fit_key].split()[0] == "related":
             verdict = self._duties(cursor, job)
             if verdict is not None:
                 return verdict
@@ -289,6 +294,38 @@ class Check:
                 continue
             if stage is not None:
                 return stage
+        return None
+
+    def _role(self, cursor, job, fit):
+        title = job.get("Title", "")
+        if fit.split()[0] != "match":
+            logger.info(f"Not the exact role for '{self.keywords}' ({fit}): {title[:80]}")
+            return "other_role"
+        link = job["Link"]
+        key = job_role.check_key(self.keywords)
+        stored = _stored(cursor, link, [key]).get(key)
+        if stored is None:
+            if self.models_down:
+                return "models_down"
+            description, closed = _description(job, self.budget)
+            if closed:
+                _store(cursor, link, {_CLOSED_KEY: "1"})
+                return "closed"
+            if description is None:
+                return "no_description"
+            for name, model in MODELS[:2]:
+                try:
+                    stored = job_role.judge(model.ask, self.keywords, title, description, name)
+                except (KeyError, TypeError, ValueError) as e:
+                    logger.warning(f"Unusable role answer from {name}: {e}")
+                if stored is not None:
+                    break
+            if stored is None:
+                return "models_down"
+            _store(cursor, link, {key: stored})
+        if job_role.other_role(stored):
+            logger.info(f"Not the exact role for '{self.keywords}' ({stored}): {title[:80]}")
+            return "other_role"
         return None
 
     def _duties(self, cursor, job):
@@ -332,16 +369,16 @@ class Check:
         return None
 
 
-def apply(jobs, *, cursor, keywords, blocked, no_german, workplaces=None, levels=None):
+def apply(jobs, *, cursor, keywords, blocked, no_german, workplaces=None, levels=None, exact_role=False):
     """Return (to_send, stats). `blocked` is a set of company keys; `workplaces`
     the allowed workplaces for a remote alert (workplace.allowed_for), else None;
     `levels` the experience levels the alert selected (job_level.allowed_for), else None."""
-    stats = {"blocked": 0, "off_topic": 0, "needs_german": 0, "wrong_place": 0, "wrong_level": 0, "wrong_position": 0, "closed": 0,
+    stats = {"blocked": 0, "off_topic": 0, "needs_german": 0, "wrong_place": 0, "wrong_level": 0, "wrong_position": 0, "other_role": 0, "closed": 0,
              "no_description": 0, "models_down": 0, "waiting": 0, "by_gemini": 0, "by_clef": 0}
     kept, stats["blocked"] = companies.drop_blocked(jobs, blocked)
     _prune(cursor)
 
-    check = Check(keywords, no_german=no_german, workplaces=workplaces, levels=levels, max_judged=MAX_JUDGED)
+    check = Check(keywords, no_german=no_german, workplaces=workplaces, levels=levels, exact_role=exact_role, max_judged=MAX_JUDGED)
     to_send = []
     unread = []
     for job in kept:

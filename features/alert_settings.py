@@ -8,6 +8,7 @@ import html
 
 SCHEMA_SQL = (
     "ALTER TABLE alerts ADD COLUMN IF NOT EXISTS match_language TEXT DEFAULT 'any'",
+    "ALTER TABLE alerts ADD COLUMN IF NOT EXISTS exact_role BOOLEAN DEFAULT FALSE",
 )
 
 ANY = "any"
@@ -25,6 +26,10 @@ def language_of(alert):
 
 def skips_german_jobs(alert):
     return language_of(alert) == NO_GERMAN
+
+
+def wants_exact_role(alert):
+    return bool(alert and alert.get("exact_role"))
 
 
 def summary_html(alert):
