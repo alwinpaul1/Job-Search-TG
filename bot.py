@@ -2642,7 +2642,7 @@ def admin_view_alert_details(update: Update, context: CallbackContext):
         [InlineKeyboardButton("✏️ Edit Keywords", callback_data=f"adm_editkw_{alert_id}"),
          InlineKeyboardButton("✏️ Edit Location", callback_data=f"adm_editloc_{alert_id}")],
         [InlineKeyboardButton("🔧 Edit Filters", callback_data=f"adm_editflt_{alert_id}"),
-         InlineKeyboardButton("🌐 German Language", callback_data=f"aml_{alert_id}")],
+         InlineKeyboardButton("🌐 German Proficiency", callback_data=f"aml_{alert_id}")],
         [InlineKeyboardButton(action_text, callback_data=action_cb)],
         [InlineKeyboardButton("🗑️ Delete", callback_data=f"adm_delstart_{alert_id}")],
         [InlineKeyboardButton("⬅️ Back to User Alerts", callback_data=f"adm_back_user_{chat_id}")],
@@ -3253,7 +3253,7 @@ def _send_admin_alert_details(message, alert_id, context):
         [InlineKeyboardButton("\u270f\ufe0f Edit Keywords", callback_data=f"adm_editkw_{alert_id}"),
          InlineKeyboardButton("\u270f\ufe0f Edit Location", callback_data=f"adm_editloc_{alert_id}")],
         [InlineKeyboardButton("\U0001f527 Edit Filters", callback_data=f"adm_editflt_{alert_id}"),
-         InlineKeyboardButton("\U0001f310 German Language", callback_data=f"aml_{alert_id}")],
+         InlineKeyboardButton("\U0001f310 German Proficiency", callback_data=f"aml_{alert_id}")],
         [InlineKeyboardButton(action_text, callback_data=action_cb)],
         [InlineKeyboardButton("\U0001f5d1\ufe0f Delete", callback_data=f"adm_delstart_{alert_id}")],
         [InlineKeyboardButton("\u2b05\ufe0f Back to User Alerts", callback_data=f"adm_back_user_{chat_id}")],
@@ -5711,7 +5711,7 @@ def view_alert_details(update: Update, context: CallbackContext):
         ],
         [
             InlineKeyboardButton(
-                "🌐 German Language", callback_data=f"ams_{alert_id}"
+                "🌐 German Proficiency", callback_data=f"ams_{alert_id}"
             )
         ],
         [
@@ -6718,7 +6718,7 @@ def check_single_alert(alert, bot: Bot):
 
         # Per-user filters: blocked companies, then Jev reads each job's full
         # description (Gemini, then Clef, if Jev is down): off-topic for the keywords, and
-        # German required for "I don't speak German" alerts. A job whose
+        # German required for "I don't know German" alerts. A job whose
         # description or verdict isn't available yet is deferred to the next
         # cycle, never sent unchecked.
         jobs_to_send, fstats = send_filters.apply(
